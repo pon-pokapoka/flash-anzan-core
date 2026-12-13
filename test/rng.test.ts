@@ -55,6 +55,34 @@ function refStream(words: Words, n: number): number[] {
 const refKey = (seed: number | string): string =>
   typeof seed === 'number' ? `n:${String(seed)}` : `s:${seed}`;
 
+/* Reference int and shuffle on a raw uint32 stream, per the documented rules. */
+function refInt(next: () => number, min: number, max: number): number {
+  const span = BigInt(max - min + 1);
+  const limit = 2n ** 32n - (2n ** 32n % span);
+  let u = BigInt(next());
+  while (u >= limit) u = BigInt(next());
+  return min + Number(u % span);
+}
+
+function refShuffle<T>(next: () => number, items: readonly T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = refInt(next, 0, i);
+    [out[i], out[j]] = [out[j] as T, out[i] as T];
+  }
+  return out;
+}
+
+function refSource(seed: number | string): () => number {
+  const all = refStream(refHash(refKey(seed), ROOT), 400);
+  let i = 0;
+  return () => {
+    const v = all[i++];
+    if (v === undefined) throw new Error('reference stream exhausted');
+    return v;
+  };
+}
+
 const draws = (rng: { nextUint32(): number }, n: number): number[] =>
   Array.from({ length: n }, () => rng.nextUint32());
 
@@ -67,10 +95,8 @@ describe('createRng', () => {
     },
   );
 
-  it('pins known-answer vectors', () => {
-    // Pinned from the first implementation; a change here breaks every replay.
-    expect(draws(createRng(0), 4)).toEqual([448506859, 3613789443, 3625933366, 1155739929]);
-    expect(draws(createRng('flash'), 4)).toEqual([1223075482, 278182437, 3656402999, 3794863428]);
+  it('treats -0 like 0', () => {
+    expect(draws(createRng(-0), 8)).toEqual(draws(createRng(0), 8));
   });
 
   it('gives the same stream for the same seed', () => {
@@ -92,6 +118,76 @@ describe('createRng', () => {
 
   it('rejects seeds of other types', () => {
     expect(() => createRng({} as unknown as string)).toThrow(TypeError);
+  });
+});
+
+// Literal outputs. Every stored replay depends on them: a change here is a
+// breaking change to the replay format, never a test to update casually.
+describe('known-answer vectors', () => {
+  it('nextUint32', () => {
+    expect(draws(createRng(0), 4)).toEqual([448506859, 3613789443, 3625933366, 1155739929]);
+    expect(draws(createRng('flash'), 4)).toEqual([1223075482, 278182437, 3656402999, 3794863428]);
+  });
+
+  it('int with a small span', () => {
+    const r = createRng('kat');
+    expect(Array.from({ length: 8 }, () => r.int(1, 9))).toEqual([7, 2, 4, 3, 1, 2, 8, 9]);
+  });
+
+  it('int with a negative min', () => {
+    const r = createRng('kat');
+    expect(Array.from({ length: 8 }, () => r.int(-5, 5))).toEqual([-2, -1, 3, 5, -2, -1, 0, -4]);
+  });
+
+  it('int with a span that rejects about half of all draws', () => {
+    // 13 of the underlying draws are rejected while producing these 8.
+    const r = createRng('kat');
+    expect(Array.from({ length: 8 }, () => r.int(0, 2 ** 31))).toEqual([
+      1448353603, 613563816, 341644511, 641591171, 1334748576, 559328369, 1561439696, 752170099,
+    ]);
+  });
+
+  it('int over all 2^32 values (no rejection)', () => {
+    const r = createRng('kat');
+    expect([r.int(0, 2 ** 32 - 1), r.int(0, 2 ** 32 - 1)]).toEqual([2301275760, 1448353603]);
+  });
+
+  it('shuffle', () => {
+    expect(createRng('kat').shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])).toEqual([
+      4, 7, 2, 6, 8, 3, 5, 9, 1, 0,
+    ]);
+  });
+
+  it('pick', () => {
+    const r = createRng('kat');
+    const items = ['a', 'b', 'c', 'd', 'e'];
+    expect(Array.from({ length: 6 }, () => r.pick(items))).toEqual(['a', 'd', 'b', 'b', 'a', 'b']);
+  });
+
+  it('next', () => {
+    const r = createRng('kat');
+    expect([r.next(), r.next()]).toEqual([0.535807516425848, 0.33722110162489116]);
+  });
+
+  it('fork', () => {
+    expect(draws(createRng('root').fork('sequence'), 4)).toEqual([
+      3392671227, 981127435, 3152326683, 4173773099,
+    ]);
+  });
+
+  it('int and shuffle follow the reference rules', () => {
+    for (const [min, max] of [
+      [1, 9],
+      [-5, 5],
+      [0, 2 ** 31],
+      [0, 2 ** 32 - 1],
+    ] as const) {
+      const r = createRng('ref');
+      const next = refSource('ref');
+      for (let i = 0; i < 20; i++) expect(r.int(min, max)).toBe(refInt(next, min, max));
+    }
+    const items = Array.from({ length: 30 }, (_, i) => i);
+    expect(createRng('ref').shuffle(items)).toEqual(refShuffle(refSource('ref'), items));
   });
 });
 

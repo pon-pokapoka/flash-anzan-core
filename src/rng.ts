@@ -6,6 +6,8 @@
  * changing it breaks every stored replay.
  *
  * - Seed key: `"n:" + String(seed)` for numbers, `"s:" + seed` for strings.
+ *   Strings compare by exact UTF-16 code units with no Unicode
+ *   normalisation: normalise seeds taken from users before passing them.
  * - State: a cyrb128-style 128-bit hash of the key's UTF-16 code units.
  * - Stream: sfc32 on that state, with the first 12 outputs discarded.
  * - `fork(label)`: the state from hashing `"f:" + label`, seeded with the
@@ -25,15 +27,23 @@ export interface Rng {
   /**
    * A uniform integer in [min, max], both inclusive. Both must be safe
    * integers, and the range may hold at most 2^32 values.
+   * @throws {RangeError} for any other bounds.
    */
   int(min: number, max: number): number;
-  /** A uniformly chosen element of a non-empty array. */
+  /**
+   * A uniformly chosen element of a non-empty array.
+   * @throws {RangeError} for an empty array.
+   */
   pick<T>(items: readonly T[]): T;
   /** A uniformly shuffled copy of the array; the input is not changed. */
   shuffle<T>(items: readonly T[]): T[];
   /**
    * An independent stream derived from this one's seed and `label`.
-   * The same seed and label always give the same stream.
+   * The same seed and label always give the same stream, however much this
+   * stream has drawn: forking one label twice returns the same stream, so
+   * use a distinct label for every sub-stream (e.g. `round-3`, not `round`).
+   * @throws {TypeError} when `label` is not a string.
+   * @throws {RangeError} when it is longer than {@link MAX_SEED_LENGTH}.
    */
   fork(label: string): Rng;
 }
@@ -139,7 +149,12 @@ function fromWords(seedWords: Words): Rng {
   };
 }
 
-/** A deterministic random stream for `seed`. */
+/**
+ * A deterministic random stream for `seed`.
+ * @throws {TypeError} when `seed` is neither a number nor a string.
+ * @throws {RangeError} for a number that is not a safe integer, or a string
+ *   longer than {@link MAX_SEED_LENGTH}.
+ */
 export function createRng(seed: number | string): Rng {
   return fromWords(hash128(seedKey(seed), ROOT));
 }
