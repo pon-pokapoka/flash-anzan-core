@@ -6,7 +6,7 @@ numbers flash one after another and the player answers their sum.
 The core holds the game logic only — seeded number generation, timing,
 session flow, answer checking and replay codes — and no rendering, so the
 same code runs in browsers, mobile WebViews and desktop shells. Game
-variants plug in their own *representation* of each number (digits,
+variants plug in their own _representation_ of each number (digits,
 pictures, objects to count, …).
 
 Status: early development.
