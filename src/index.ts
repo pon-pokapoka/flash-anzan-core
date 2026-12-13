@@ -44,3 +44,15 @@ export {
   type Representation,
   type Stimulus,
 } from './representation.js';
+export {
+  checkAnswer,
+  expectedAnswer,
+  MAX_ANSWER_LENGTH,
+  parseAnswer,
+  type AnswerResult,
+  type AnswerTiming,
+  type ParsedAnswer,
+  type ParseError,
+  type ParseResult,
+  type UnparsedAnswer,
+} from './answer.js';

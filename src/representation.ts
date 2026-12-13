@@ -7,9 +7,9 @@
  * game code (a plain object or a class instance); the terms it is given
  * may come from untrusted replay data and are checked.
  */
-import { MAX_COUNT, MAX_POOL_SIZE, MAX_VALUE, type PoolSource, type Term } from './generate.js';
+import { MAX_POOL_SIZE, MAX_VALUE, readTerms, type PoolSource, type Term } from './generate.js';
 import type { Rng } from './rng.js';
-import { get, intArray, intIn, invalid, isRecord } from './validate.js';
+import { intArray, invalid, isRecord } from './validate.js';
 
 /** The longest representation id. */
 export const MAX_ID_LENGTH = 64;
@@ -100,22 +100,6 @@ export function poolFor(representation: Representation<unknown>): PoolSource {
   return { kind: 'pool', values: list };
 }
 
-function checkTerms(x: unknown): Term[] {
-  if (!Array.isArray(x)) throw invalid('terms must be an array');
-  const length = x.length;
-  if (length > MAX_COUNT) throw invalid(`at most ${String(MAX_COUNT)} terms`);
-  const out: Term[] = [];
-  for (let i = 0; i < length; i++) {
-    const t: unknown = x[i];
-    if (!isRecord(t)) throw invalid(`terms[${String(i)}] must be an object`);
-    const value = intIn(get(t, 'value'), 0, MAX_VALUE, `terms[${String(i)}].value`);
-    const sign = get(t, 'sign');
-    if (sign !== 1 && sign !== -1) throw invalid(`terms[${String(i)}].sign must be 1 or -1`);
-    out.push({ value, sign });
-  }
-  return out;
-}
-
 /**
  * The stimuli for one round's sequence, in order. Every value is checked
  * against the representation before any is presented. `present` draws
@@ -133,7 +117,7 @@ export function presentSequence<A>(
   rng: Rng,
 ): Stimulus<A>[] {
   const rep = checkRepresentation(representation);
-  const checked = checkTerms(terms);
+  const checked = readTerms(terms);
   if (rep.values !== undefined) {
     const values = rep.values;
     const missing = checked.find((t) => !values.has(t.value));
