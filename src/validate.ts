@@ -1,7 +1,8 @@
 /**
  * Run-time checks for options that may come from untrusted input (parsed
  * JSON from URLs, save files, replay codes). Every failure is a
- * ConfigError; nothing here echoes the input back. Options must be plain
+ * ConfigError. Messages never echo raw input, only values that have
+ * already passed validation (numbers, ids of [a-z0-9-]). Options must be plain
  * data (as JSON.parse produces): a getter or Proxy that throws passes its
  * own error through.
  */

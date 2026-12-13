@@ -35,3 +35,12 @@ export {
   type Timing,
   type TotalTiming,
 } from './schedule.js';
+export {
+  digitRepresentation,
+  MAX_ID_LENGTH,
+  poolFor,
+  presentSequence,
+  PRESENTATION_STREAM,
+  type Representation,
+  type Stimulus,
+} from './representation.js';
