@@ -9,7 +9,8 @@
  *   for each term i:
  *     if subtraction is set and i > 0: one `next()` decides whether to
  *       try subtracting; a subtraction with no candidate adds instead;
- *     then one draw picks the value (see `drawRange` and `drawPool`).
+ *     then one draw picks the value (see `drawRange` and `PoolPicker`).
+ *   A subtracted term is never 0.
  */
 import { ConfigError } from './errors.js';
 import type { Rng } from './rng.js';
@@ -41,8 +42,7 @@ export interface RangeSource {
 /**
  * An explicit list of values, which may have gaps (e.g. only the values a
  * variant has pictures for). Optional positive integer weights, one per
- * value, make some values more likely. The list's order matters for
- * determinism: the same values in another order give other sequences.
+ * value, make some values more likely. The list's order does not matter.
  */
 export interface PoolSource {
   readonly kind: 'pool';
@@ -88,6 +88,10 @@ const unsatisfiable = (message: string): ConfigError => new ConfigError('unsatis
 const isRecord = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 
+/** An own property only, so a polluted prototype cannot supply options. */
+const get = (x: Record<string, unknown>, key: string): unknown =>
+  Object.hasOwn(x, key) ? x[key] : undefined;
+
 function intIn(x: unknown, min: number, max: number, what: string): number {
   if (typeof x !== 'number' || !Number.isSafeInteger(x) || x < min || x > max) {
     throw invalid(`${what} must be an integer from ${String(min)} to ${String(max)}`);
@@ -106,7 +110,12 @@ function intArray(x: unknown, min: number, max: number, what: string): number[] 
   if (x.length > MAX_POOL_SIZE) {
     throw invalid(`${what} may hold at most ${String(MAX_POOL_SIZE)} values`);
   }
-  return x.map((v, i) => intIn(v, min, max, `${what}[${String(i)}]`));
+  // An indexed loop, not map(): holes read as undefined and are rejected,
+  // and no subclass or own `map` gets to run.
+  const length = x.length;
+  const out: number[] = [];
+  for (let i = 0; i < length; i++) out.push(intIn(x[i], min, max, `${what}[${String(i)}]`));
+  return out;
 }
 
 /** A source checked and reduced to a contiguous range or a weighted pool. */
@@ -121,26 +130,26 @@ interface PoolEntry {
 
 function readSource(x: unknown): Space {
   if (!isRecord(x)) throw invalid('source must be an object');
-  switch (x['kind']) {
+  switch (get(x, 'kind')) {
     case 'digits': {
-      const digits = intIn(x['digits'], 1, MAX_DIGITS, 'digits');
+      const digits = intIn(get(x, 'digits'), 1, MAX_DIGITS, 'digits');
       return { kind: 'range', lo: digits === 1 ? 1 : 10 ** (digits - 1), hi: 10 ** digits - 1 };
     }
     case 'range': {
-      const lo = intIn(x['min'], 0, MAX_VALUE, 'min');
-      const hi = intIn(x['max'], 0, MAX_VALUE, 'max');
+      const lo = intIn(get(x, 'min'), 0, MAX_VALUE, 'min');
+      const hi = intIn(get(x, 'max'), 0, MAX_VALUE, 'max');
       if (lo > hi) throw invalid('min must not exceed max');
       return { kind: 'range', lo, hi };
     }
     case 'pool': {
-      const values = intArray(x['values'], 0, MAX_VALUE, 'values');
+      const values = intArray(get(x, 'values'), 0, MAX_VALUE, 'values');
       if (values.length === 0) throw invalid('values must not be empty');
       if (new Set(values).size !== values.length) throw invalid('values must be unique');
       let weights: number[];
-      if (x['weights'] === undefined) {
+      if (get(x, 'weights') === undefined) {
         weights = values.map(() => 1);
       } else {
-        weights = intArray(x['weights'], 1, MAX_WEIGHT_TOTAL, 'weights');
+        weights = intArray(get(x, 'weights'), 1, MAX_WEIGHT_TOTAL, 'weights');
         if (weights.length !== values.length) {
           throw invalid('weights must have one entry per value');
         }
@@ -148,10 +157,9 @@ function readSource(x: unknown): Space {
           throw invalid(`weights must sum to at most ${String(MAX_WEIGHT_TOTAL)}`);
         }
       }
-      return {
-        kind: 'pool',
-        entries: values.map((value, i) => ({ value, weight: weights[i] ?? 1 })),
-      };
+      const entries = values.map((value, i) => ({ value, weight: weights[i] ?? 1 }));
+      entries.sort((a, b) => a.value - b.value);
+      return { kind: 'pool', entries };
     }
     default:
       throw invalid('source.kind must be "digits", "range" or "pool"');
@@ -170,26 +178,29 @@ interface Plan {
 
 function readOptions(x: unknown): Plan {
   if (!isRecord(x)) throw invalid('options must be an object');
-  const space = readSource(x['source']);
-  const count = intIn(x['count'], 1, MAX_COUNT, 'count');
-  const noAdjacentRepeat = optionalBoolean(x['noAdjacentRepeat'], 'noAdjacentRepeat');
-  const distinct = optionalBoolean(x['distinct'], 'distinct');
+  const space = readSource(get(x, 'source'));
+  const count = intIn(get(x, 'count'), 1, MAX_COUNT, 'count');
+  const noAdjacentRepeat = optionalBoolean(get(x, 'noAdjacentRepeat'), 'noAdjacentRepeat');
+  const distinct = optionalBoolean(get(x, 'distinct'), 'distinct');
   const exclude =
-    x['exclude'] === undefined
+    get(x, 'exclude') === undefined
       ? []
-      : intArray(x['exclude'], -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 'exclude');
+      : intArray(get(x, 'exclude'), -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 'exclude');
 
   let subtraction: Plan['subtraction'] = null;
-  if (x['subtraction'] !== undefined) {
-    const s = x['subtraction'];
+  if (get(x, 'subtraction') !== undefined) {
+    const s = get(x, 'subtraction');
     if (!isRecord(s)) throw invalid('subtraction must be an object');
-    const p = s['probability'];
+    const p = get(s, 'probability');
     if (typeof p !== 'number' || !(p >= 0 && p <= 1)) {
       throw invalid('subtraction.probability must be a number from 0 to 1');
     }
     subtraction = {
       probability: p,
-      allowNegative: optionalBoolean(s['allowNegativeTotal'], 'subtraction.allowNegativeTotal'),
+      allowNegative: optionalBoolean(
+        get(s, 'allowNegativeTotal'),
+        'subtraction.allowNegativeTotal',
+      ),
     };
   }
 
@@ -220,7 +231,7 @@ function readOptions(x: unknown): Plan {
 function uniformBelow(rng: Rng, span: number): number {
   if (span <= TWO_POW_32) return rng.int(0, span - 1);
   // Two draws give 53 bits: 21 high bits, then 32 low bits. Rejection
-  // keeps it unbiased; fewer than half of all draws are rejected.
+  // keeps it unbiased; with spans up to MAX_VALUE it almost never rejects.
   const limit = TWO_POW_53 - (TWO_POW_53 % span);
   for (;;) {
     const x = (rng.nextUint32() >>> 11) * TWO_POW_32 + rng.nextUint32();
@@ -242,9 +253,9 @@ function countAtMost(sorted: readonly number[], v: number): number {
 }
 
 /**
- * A uniform value in [lo, hi] that is in neither ascending list (`b` holds
- * no value of `a`). Picks the k-th allowed value directly, so no draws
- * are wasted and the work is bounded by the lists' lengths.
+ * A uniform value in [lo, hi] that is in neither ascending list. The lists
+ * must be disjoint. Draws k, then binary-searches for the k-th allowed
+ * value: no retries, O(log) work per step.
  */
 function drawRange(
   rng: Rng,
@@ -254,48 +265,86 @@ function drawRange(
   b: readonly number[],
 ): number | undefined {
   if (hi < lo) return undefined;
-  const allowed =
-    hi -
-    lo +
-    1 -
-    (countAtMost(a, hi) - countAtMost(a, lo - 1)) -
-    (countAtMost(b, hi) - countAtMost(b, lo - 1));
+  const a0 = countAtMost(a, lo - 1);
+  const b0 = countAtMost(b, lo - 1);
+  const allowedUpTo = (v: number): number =>
+    v - lo + 1 - (countAtMost(a, v) - a0) - (countAtMost(b, v) - b0);
+  const allowed = allowedUpTo(hi);
   if (allowed <= 0) return undefined;
-  let v = lo + uniformBelow(rng, allowed);
-  let i = countAtMost(a, lo - 1);
-  let j = countAtMost(b, lo - 1);
-  // Step past every forbidden value at or below v, in ascending order.
-  for (;;) {
-    const x = a[i];
-    const y = b[j];
-    const next = x === undefined ? y : y === undefined ? x : Math.min(x, y);
-    if (next === undefined || next > v) return v;
-    v++;
-    if (next === x) i++;
-    else j++;
+  const k = uniformBelow(rng, allowed) + 1;
+  // The smallest v with k allowed values in [lo, v] is itself allowed.
+  let l = lo;
+  let h = hi;
+  while (l < h) {
+    const mid = l + Math.floor((h - l) / 2);
+    if (allowedUpTo(mid) >= k) h = mid;
+    else l = mid + 1;
   }
+  return l;
 }
 
-/** A weighted pick among pool values that are allowed and at most `cap`. */
-function drawPool(
-  rng: Rng,
-  entries: readonly PoolEntry[],
-  cap: number,
-  forbidden: (v: number) => boolean,
-): number | undefined {
-  let total = 0;
-  for (const { value, weight } of entries) {
-    if (value <= cap && !forbidden(value)) total += weight;
+/**
+ * Weighted picks from a pool sorted by value, in O(log n) each: a Fenwick
+ * tree holds the current weights (0 for excluded and used values).
+ */
+class PoolPicker {
+  private readonly values: number[];
+  private readonly weights: number[];
+  private readonly tree: number[];
+
+  constructor(entries: readonly PoolEntry[], excluded: ReadonlySet<number>) {
+    this.values = entries.map((e) => e.value);
+    this.weights = entries.map(() => 0);
+    this.tree = new Array<number>(entries.length + 1).fill(0);
+    entries.forEach((e, i) => {
+      if (!excluded.has(e.value)) this.setWeight(i, e.weight);
+    });
   }
-  if (total === 0) return undefined;
-  let r = rng.int(0, total - 1);
-  for (const { value, weight } of entries) {
-    if (value > cap || forbidden(value)) continue;
-    r -= weight;
-    if (r < 0) return value;
+
+  /** The index of `value`, which must be in the pool. */
+  indexOf(value: number): number {
+    return countAtMost(this.values, value) - 1;
   }
-  /* v8 ignore next */
-  throw new Error('unreachable: weighted pick ran past the total');
+
+  weightAt(i: number): number {
+    return this.weights[i] ?? 0;
+  }
+
+  setWeight(i: number, weight: number): void {
+    const delta = weight - this.weightAt(i);
+    this.weights[i] = weight;
+    for (let j = i + 1; j < this.tree.length; j += j & -j) {
+      this.tree[j] = (this.tree[j] ?? 0) + delta;
+    }
+  }
+
+  /** The total weight of the first n entries. */
+  private prefix(n: number): number {
+    let sum = 0;
+    for (let j = n; j > 0; j -= j & -j) sum += this.tree[j] ?? 0;
+    return sum;
+  }
+
+  /** A weighted pick among values in [floor, cap], or undefined if none. */
+  pick(rng: Rng, floor: number, cap: number): number | undefined {
+    const from = countAtMost(this.values, floor - 1);
+    const to = countAtMost(this.values, cap);
+    const before = this.prefix(from);
+    const total = this.prefix(to) - before;
+    if (total <= 0) return undefined;
+    // Find the entry whose cumulative weight first exceeds r.
+    let r = before + rng.int(0, total - 1);
+    let pos = 0;
+    for (let step = 1 << Math.floor(Math.log2(this.tree.length)); step > 0; step >>= 1) {
+      const next = pos + step;
+      const t = this.tree[next];
+      if (t !== undefined && next < this.tree.length && t <= r) {
+        pos = next;
+        r -= t;
+      }
+    }
+    return this.values[pos];
+  }
 }
 
 function insertSorted(sorted: number[], v: number): void {
@@ -311,30 +360,27 @@ function insertSorted(sorted: number[], v: number): void {
 export function generateSequence(options: SequenceOptions, rng: Rng): Term[] {
   const plan = readOptions(options);
   const { space, excluded } = plan;
-  const excludedSet = new Set(excluded);
-  const used: number[] = []; // ascending; only kept when distinct
-  const usedSet = new Set<number>();
+  const pool = space.kind === 'pool' ? new PoolPicker(space.entries, new Set(excluded)) : null;
+  const [lo, hi] = space.kind === 'range' ? [space.lo, space.hi] : [0, -1];
+  const used: number[] = []; // ascending; only kept when distinct (range sources)
   const terms: Term[] = [];
   let prev: number | undefined;
   let sum = 0;
 
-  const draw = (cap: number): number | undefined => {
-    if (space.kind === 'pool') {
-      return drawPool(
-        rng,
-        space.entries,
-        cap,
-        (v) =>
-          excludedSet.has(v) ||
-          (plan.distinct && usedSet.has(v)) ||
-          (plan.noAdjacentRepeat && v === prev),
-      );
+  const draw = (floor: number, cap: number): number | undefined => {
+    if (pool !== null) {
+      // Hide the previous value for this one draw.
+      const hidden = plan.noAdjacentRepeat && prev !== undefined ? pool.indexOf(prev) : -1;
+      const weight = hidden >= 0 ? pool.weightAt(hidden) : 0;
+      if (weight > 0) pool.setWeight(hidden, 0);
+      const value = pool.pick(rng, floor, cap);
+      if (weight > 0) pool.setWeight(hidden, weight);
+      return value;
     }
-    let dynamic: number[] = plan.distinct ? used : [];
-    if (plan.noAdjacentRepeat && !plan.distinct && prev !== undefined && !excludedSet.has(prev)) {
-      dynamic = [prev];
-    }
-    return drawRange(rng, space.lo, Math.min(space.hi, cap), excluded, dynamic);
+    // drawRange needs disjoint lists: drawn values are never excluded.
+    let dynamic: readonly number[] = plan.distinct ? used : [];
+    if (plan.noAdjacentRepeat && !plan.distinct && prev !== undefined) dynamic = [prev];
+    return drawRange(rng, Math.max(lo, floor), Math.min(hi, cap), excluded, dynamic);
   };
 
   for (let i = 0; i < plan.count; i++) {
@@ -342,10 +388,10 @@ export function generateSequence(options: SequenceOptions, rng: Rng): Term[] {
     let sign: 1 | -1 = 1;
     const sub = plan.subtraction;
     if (sub !== null && i > 0 && rng.next() < sub.probability) {
-      value = draw(sub.allowNegative ? MAX_VALUE : sum);
+      value = draw(1, sub.allowNegative ? MAX_VALUE : sum);
       if (value !== undefined) sign = -1;
     }
-    value ??= draw(MAX_VALUE);
+    value ??= draw(0, MAX_VALUE);
     /* v8 ignore next 3 */
     if (value === undefined) {
       throw new Error('unreachable: feasibility was checked up front');
@@ -354,8 +400,8 @@ export function generateSequence(options: SequenceOptions, rng: Rng): Term[] {
     sum += sign * value;
     prev = value;
     if (plan.distinct) {
-      usedSet.add(value);
-      insertSorted(used, value);
+      if (pool !== null) pool.setWeight(pool.indexOf(value), 0);
+      else insertSorted(used, value);
     }
   }
   return terms;

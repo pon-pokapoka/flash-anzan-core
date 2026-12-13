@@ -62,6 +62,15 @@ describe('sources', () => {
     expect(out).not.toContain(102);
   });
 
+  it('pool: the order of the list does not matter', () => {
+    const options = (list: number[]): SequenceOptions => ({
+      source: { kind: 'pool', values: list, weights: list.map((v) => (v % 3) + 1) },
+      count: 40,
+      noAdjacentRepeat: true,
+    });
+    expect(gen(options([5, 1, 9, 3, 7]))).toEqual(gen(options([1, 3, 5, 7, 9])));
+  });
+
   it('pool: weights bias the choice', () => {
     const out = values(
       gen({ source: { kind: 'pool', values: [1, 2], weights: [1, 3] }, count: MAX_COUNT }),
@@ -147,6 +156,85 @@ describe('constraints', () => {
   });
 });
 
+describe('constraints on ranges, for any seed', () => {
+  it('hold with random exclusions (duplicates and outside values included)', () => {
+    fc.assert(
+      fc.property(
+        fc.string({ maxLength: 8 }),
+        fc.integer({ min: 0, max: 50 }),
+        fc.integer({ min: 1, max: 30 }),
+        fc.array(fc.integer({ min: -5, max: 90 }), { maxLength: 12 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.option(fc.double({ min: 0, max: 1, noNaN: true }), { nil: undefined }),
+        (seed, min, span, exclude, noAdjacentRepeat, distinct, probability) => {
+          const max = min + span;
+          const available = span + 1 - new Set(exclude.filter((v) => v >= min && v <= max)).size;
+          const count = distinct ? Math.min(available, 10) : 25;
+          fc.pre(available >= 2 && count >= 1);
+          const terms = gen(
+            {
+              source: { kind: 'range', min, max },
+              count,
+              noAdjacentRepeat,
+              distinct,
+              exclude,
+              ...(probability === undefined ? {} : { subtraction: { probability } }),
+            },
+            seed,
+          );
+          const out = values(terms);
+          expect(out).toHaveLength(count);
+          expect(out.every((v) => v >= min && v <= max && !exclude.includes(v))).toBe(true);
+          if (distinct) expect(new Set(out).size).toBe(out.length);
+          if (noAdjacentRepeat)
+            for (let i = 1; i < out.length; i++) expect(out[i]).not.toBe(out[i - 1]);
+          expect(runningSums(terms).every((s) => s >= 0)).toBe(true);
+          expect(terms.some((t) => t.sign === -1 && t.value === 0)).toBe(false);
+        },
+      ),
+    );
+  });
+
+  it('distinct and noAdjacentRepeat together', () => {
+    const out = values(
+      gen({
+        source: { kind: 'range', min: 1, max: 9 },
+        count: 9,
+        distinct: true,
+        noAdjacentRepeat: true,
+      }),
+    );
+    expect([...out].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it('draws uniformly around exclusions', () => {
+    const counts = new Map<number, number>();
+    for (const v of values(
+      gen({ source: { kind: 'range', min: 1, max: 9 }, count: MAX_COUNT, exclude: [5] }),
+    )) {
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    expect([...counts.keys()].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 6, 7, 8, 9]);
+    for (const c of counts.values()) {
+      expect(c).toBeGreaterThan(80);
+      expect(c).toBeLessThan(170);
+    }
+  });
+
+  it('ignores excluded values that are duplicated or outside the source', () => {
+    const out = values(
+      gen({
+        source: { kind: 'pool', values: [1, 2] },
+        count: 2,
+        distinct: true,
+        exclude: [3, 3, -1],
+      }),
+    );
+    expect([...out].sort((a, b) => a - b)).toEqual([1, 2]);
+  });
+});
+
 describe('subtraction', () => {
   const base = { source: { kind: 'range', min: 1, max: 9 }, count: 200 } as const;
 
@@ -155,6 +243,17 @@ describe('subtraction', () => {
     expect(terms.some((t) => t.sign === -1)).toBe(true);
     expect(runningSums(terms).every((s) => s >= 0)).toBe(true);
     expect(terms[0]?.sign).toBe(1);
+  });
+
+  it('never subtracts 0', () => {
+    for (const source of [
+      { kind: 'range', min: 0, max: 3 },
+      { kind: 'pool', values: [0, 2, 5] },
+    ] as const) {
+      const terms = gen({ source, count: 300, subtraction: { probability: 1 } });
+      expect(terms.some((t) => t.sign === -1)).toBe(true);
+      expect(terms.some((t) => t.sign === -1 && t.value === 0)).toBe(false);
+    }
   });
 
   it('subtracts nothing with probability 0', () => {
@@ -261,6 +360,10 @@ describe('validation', () => {
     ['range above MAX_VALUE', { source: { kind: 'range', min: 1, max: MAX_VALUE + 1 } }],
     ['fractional range', { source: { kind: 'range', min: 1, max: 4.5 } }],
     ['empty pool', { source: { kind: 'pool', values: [] } }],
+    // eslint-disable-next-line no-sparse-arrays
+    ['hole in pool values', { source: { kind: 'pool', values: [1, , 3] } }],
+    // eslint-disable-next-line no-sparse-arrays
+    ['hole in weights', { source: { kind: 'pool', values: [1, 2, 3], weights: [1, , 1] } }],
     ['duplicate pool values', { source: { kind: 'pool', values: [1, 1] } }],
     ['fractional pool value', { source: { kind: 'pool', values: [1.5] } }],
     ['negative pool value', { source: { kind: 'pool', values: [-1] } }],
@@ -284,6 +387,12 @@ describe('validation', () => {
     ['non-boolean flag', { distinct: 'yes' }],
   ])('rejects %s', (_name, patch) => {
     expectCode(() => gen(bad(patch)), 'invalid');
+  });
+
+  it('ignores inherited properties', () => {
+    const inherited = Object.create({ count: 5 }) as Record<string, unknown>;
+    inherited['source'] = { kind: 'range', min: 1, max: 9 };
+    expectCode(() => gen(inherited as unknown as SequenceOptions), 'invalid');
   });
 
   it('rejects options that are not an object', () => {
