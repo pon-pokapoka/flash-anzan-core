@@ -12,8 +12,16 @@
  *     then one draw picks the value (see `drawRange` and `PoolPicker`).
  *   A subtracted term is never 0.
  */
-import { ConfigError } from './errors.js';
 import type { Rng } from './rng.js';
+import {
+  get,
+  intArray,
+  intIn,
+  invalid,
+  isRecord,
+  optionalBoolean,
+  unsatisfiable,
+} from './validate.js';
 
 /** The most terms in one sequence. */
 export const MAX_COUNT = 1000;
@@ -82,42 +90,6 @@ export interface Term {
 const TWO_POW_32 = 2 ** 32;
 const TWO_POW_53 = 2 ** 53;
 
-const invalid = (message: string): ConfigError => new ConfigError('invalid', message);
-const unsatisfiable = (message: string): ConfigError => new ConfigError('unsatisfiable', message);
-
-const isRecord = (x: unknown): x is Record<string, unknown> =>
-  typeof x === 'object' && x !== null && !Array.isArray(x);
-
-/** An own property only, so a polluted prototype cannot supply options. */
-const get = (x: Record<string, unknown>, key: string): unknown =>
-  Object.hasOwn(x, key) ? x[key] : undefined;
-
-function intIn(x: unknown, min: number, max: number, what: string): number {
-  if (typeof x !== 'number' || !Number.isSafeInteger(x) || x < min || x > max) {
-    throw invalid(`${what} must be an integer from ${String(min)} to ${String(max)}`);
-  }
-  return x;
-}
-
-function optionalBoolean(x: unknown, what: string): boolean {
-  if (x === undefined) return false;
-  if (typeof x !== 'boolean') throw invalid(`${what} must be a boolean`);
-  return x;
-}
-
-function intArray(x: unknown, min: number, max: number, what: string): number[] {
-  if (!Array.isArray(x)) throw invalid(`${what} must be an array`);
-  if (x.length > MAX_POOL_SIZE) {
-    throw invalid(`${what} may hold at most ${String(MAX_POOL_SIZE)} values`);
-  }
-  // An indexed loop, not map(): holes read as undefined and are rejected,
-  // and no subclass or own `map` gets to run.
-  const length = x.length;
-  const out: number[] = [];
-  for (let i = 0; i < length; i++) out.push(intIn(x[i], min, max, `${what}[${String(i)}]`));
-  return out;
-}
-
 /** A source checked and reduced to a contiguous range or a weighted pool. */
 type Space =
   | { readonly kind: 'range'; readonly lo: number; readonly hi: number }
@@ -142,14 +114,14 @@ function readSource(x: unknown): Space {
       return { kind: 'range', lo, hi };
     }
     case 'pool': {
-      const values = intArray(get(x, 'values'), 0, MAX_VALUE, 'values');
+      const values = intArray(get(x, 'values'), 0, MAX_VALUE, MAX_POOL_SIZE, 'values');
       if (values.length === 0) throw invalid('values must not be empty');
       if (new Set(values).size !== values.length) throw invalid('values must be unique');
       let weights: number[];
       if (get(x, 'weights') === undefined) {
         weights = values.map(() => 1);
       } else {
-        weights = intArray(get(x, 'weights'), 1, MAX_WEIGHT_TOTAL, 'weights');
+        weights = intArray(get(x, 'weights'), 1, MAX_WEIGHT_TOTAL, MAX_POOL_SIZE, 'weights');
         if (weights.length !== values.length) {
           throw invalid('weights must have one entry per value');
         }
@@ -185,7 +157,13 @@ function readOptions(x: unknown): Plan {
   const exclude =
     get(x, 'exclude') === undefined
       ? []
-      : intArray(get(x, 'exclude'), -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 'exclude');
+      : intArray(
+          get(x, 'exclude'),
+          -Number.MAX_SAFE_INTEGER,
+          Number.MAX_SAFE_INTEGER,
+          MAX_POOL_SIZE,
+          'exclude',
+        );
 
   let subtraction: Plan['subtraction'] = null;
   if (get(x, 'subtraction') !== undefined) {

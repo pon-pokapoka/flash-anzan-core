@@ -85,7 +85,7 @@ describe('total timing', () => {
       [15, 3000],
       [7, 1000],
       [3, 10],
-      [1, 1],
+      [1, 2],
       [1000, 3_600_000],
     ] as const) {
       const s = buildSchedule({ count, timing: { kind: 'total', totalMs } });
@@ -101,6 +101,17 @@ describe('total timing', () => {
     const slots = starts.slice(1).map((t, i) => t - (starts[i] ?? 0));
     expect(Math.max(...slots) - Math.min(...slots)).toBeLessThanOrEqual(1);
     expect(slots.reduce((a, b) => a + b, 0)).toBe(1000);
+  });
+
+  it('starts slot i at round(i * totalMs / count)', () => {
+    const s = buildSchedule({ count: 3, timing: { kind: 'total', totalMs: 10, showPercent: 100 } });
+    expect(ofKind(s, 'show').map((e) => e.atMs)).toEqual([0, 3, 7]);
+    const t = buildSchedule({
+      count: 6,
+      timing: { kind: 'total', totalMs: 1000, showPercent: 50 },
+    });
+    expect(ofKind(t, 'show').map((e) => e.atMs)).toEqual([0, 167, 333, 500, 667, 833]);
+    expect(ofKind(t, 'hide').map((e) => e.atMs)).toEqual([83, 250, 416, 583, 750, 916]);
   });
 
   it('shows each number for showPercent of its slot', () => {
@@ -225,6 +236,7 @@ describe('validation', () => {
     ['totalMs above the cap', total(MAX_TOTAL_MS + 1)],
     ['string totalMs', total('1000')],
     ['slots too short to show anything', total(5, { showPercent: 10 })],
+    ['one number in 1 ms at the default 75%', { count: 1, timing: { kind: 'total', totalMs: 1 } }],
     ['showPercent 0', total(1000, { showPercent: 0 })],
     ['showPercent 101', total(1000, { showPercent: 101 })],
     ['fractional showPercent', total(1000, { showPercent: 50.5 })],
@@ -234,6 +246,14 @@ describe('validation', () => {
     ['flash run above the cap', fixed(MAX_TOTAL_MS, 0)],
     ['unknown timing kind', { count: 5, timing: { kind: 'random' } } as unknown as ScheduleOptions],
     ['missing timing', { count: 5 } as unknown as ScheduleOptions],
+    [
+      'countdown that is not an object',
+      {
+        count: 1,
+        timing: { kind: 'fixed', flashMs: 100, gapMs: 0 },
+        countdown: 3,
+      } as unknown as ScheduleOptions,
+    ],
     [
       'too many countdown steps',
       {

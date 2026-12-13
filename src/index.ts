@@ -17,3 +17,17 @@ export {
   type SubtractionOptions,
   type Term,
 } from './generate.js';
+export {
+  buildSchedule,
+  DEFAULT_SHOW_PERCENT,
+  MAX_COUNTDOWN_STEPS,
+  MAX_STEP_MS,
+  MAX_TOTAL_MS,
+  type CountdownOptions,
+  type FixedTiming,
+  type Schedule,
+  type ScheduleEvent,
+  type ScheduleOptions,
+  type Timing,
+  type TotalTiming,
+} from './schedule.js';
