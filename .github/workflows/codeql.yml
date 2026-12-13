@@ -15,7 +15,9 @@ permissions:
 
 jobs:
   analyze:
-    if: ${{ !github.event.repository.private }}
+    # Scheduled runs carry no repository payload, so they are skipped too
+    # until the repository is public and this condition is relaxed.
+    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

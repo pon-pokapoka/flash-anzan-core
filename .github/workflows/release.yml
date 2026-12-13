@@ -1,7 +1,11 @@
 name: Release
 
-# On a v<version> tag: run every check, build the package and attach it to
-# a GitHub release, so games can depend on a pinned, prebuilt tarball.
+# On a v<version> tag on main: run every check, pack the package, and
+# attach the tarball (with a build provenance attestation) to a GitHub
+# release, so games can depend on a pinned, prebuilt tarball.
+#
+# The build runs dev dependencies, so it gets a read-only token; only the
+# second job, which runs no project code, can write the release.
 
 on:
   push:
@@ -10,19 +14,24 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write # create the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: lts/*
+          node-version-file: .nvmrc
       - run: npm ci --ignore-scripts
       - name: Check the tag matches package.json
         env:
@@ -31,12 +40,37 @@ jobs:
           version="$(node -p 'require("./package.json").version')"
           test "$TAG" = "v$version" || { echo "tag $TAG does not match version $version"; exit 1; }
       - run: npm run check
-      - run: npm audit --audit-level=high
-      - name: Pack
-        run: npm pack --ignore-scripts
+      - run: npm audit --audit-level=high --omit=dev
+      - run: npm pack --ignore-scripts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: '*.tgz'
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the provenance attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+      # Attestations need a public repository on GitHub's free plans.
+      - if: github.event.repository.visibility == 'public'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: '*.tgz'
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" ./*.tgz --verify-tag --title "$TAG" --generate-notes
+          sha256sum ./*.tgz > SHA256SUMS
+          gh release create "$TAG" ./*.tgz SHA256SUMS --verify-tag --title "$TAG" --generate-notes

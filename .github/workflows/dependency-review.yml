@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   review:
-    if: ${{ !github.event.repository.private }}
+    if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
