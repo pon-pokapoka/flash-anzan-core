@@ -212,6 +212,9 @@ describe('illegal actions', () => {
     expect(() => s.tick(Number.NaN)).toThrow(ConfigError);
     expect(() => s.dispatch({ type: 'jump' } as unknown as SessionAction)).toThrow(ConfigError);
     expect(() => s.dispatch(null as unknown as SessionAction)).toThrow(ConfigError);
+    expect(() =>
+      s.dispatch({ type: 'answer', input: 5, atMs: 1 } as unknown as SessionAction),
+    ).toThrow(ConfigError);
     expect(s.getState()).toBe(before);
   });
 });
@@ -313,14 +316,23 @@ describe('configuration', () => {
     expect(() => createSession(bad({ seed: { s: 1 } as unknown as string }))).toThrow();
   });
 
+  it('rejects configs and schedules that are not objects', () => {
+    expect(() => createSession(null as unknown as SessionConfig<string>)).toThrow(ConfigError);
+    expect(() =>
+      createSession({
+        ...config,
+        schedule: 'fast' as unknown as SessionConfig<string>['schedule'],
+      }),
+    ).toThrow(ConfigError);
+    expect(() => createSession({ ...config, seed: 1.5 })).toThrow(ConfigError);
+  });
+
   it('rejects a representation that cannot show the generated values', () => {
     const fewDigits: Representation<string> = {
       id: 'few',
       values: [1, 2],
       present: (v) => String(v),
     };
-    expect(() =>
-      createSession({ ...config, representation: fewDigits as Representation<string> }),
-    ).toThrow(ConfigError);
+    expect(() => createSession({ ...config, representation: fewDigits })).toThrow(ConfigError);
   });
 });
