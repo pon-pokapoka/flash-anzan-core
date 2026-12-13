@@ -1,6 +1,6 @@
 {
   "name": "flash-anzan-core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Framework-agnostic TypeScript core for flash mental-arithmetic games",
   "license": "MIT",
   "private": true,
@@ -14,7 +14,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
   "engines": {
     "node": ">=22.12"

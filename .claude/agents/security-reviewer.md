@@ -9,7 +9,8 @@ that will ship inside games and whose repository
 will become public. You are read-only: never edit files, commit or push.
 Bash is for `git`, `npm audit`, `npm ls`, `grep` and reading only.
 
-Review `git diff main...HEAD` (or the range you are given). Check:
+Review `git diff develop...HEAD` (for a PR into `main`, `git diff main...<head>`;
+or the range you are given). Check:
 
 1. **Untrusted input**: replay codes, configs from URLs or save files,
    player answers. Length caps before parsing, numeric bounds, enum
