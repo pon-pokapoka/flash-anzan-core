@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfigError } from '../src/errors.js';
 import { generateSequence, type Term } from '../src/generate.js';
@@ -43,6 +44,17 @@ const pictures: Representation<ImageAsset> = {
   },
 };
 
+/** The same variant as a class: present lives on the prototype and uses this. */
+class PictureVariant implements Representation<ImageAsset> {
+  readonly id = 'test-pictures-class';
+  readonly values = [1, 13, 31, 42, 104];
+  private readonly images = IMAGES;
+
+  present(value: number, rng: Rng): ImageAsset {
+    return { imageId: rng.pick(this.images[value] ?? []), rotation: rng.int(0, 3) * 90 };
+  }
+}
+
 const terms = (...values: number[]): Term[] => values.map((value) => ({ value, sign: 1 }));
 
 describe('digitRepresentation', () => {
@@ -81,6 +93,32 @@ describe('poolFor', () => {
 });
 
 describe('presentSequence', () => {
+  it('accepts a class instance and calls present with it as this', () => {
+    const seq = terms(1, 31, 104, 31);
+    const fromClass = presentSequence(new PictureVariant(), seq, createRng('kat'));
+    expect(fromClass).toEqual(presentSequence(pictures, seq, createRng('kat')));
+  });
+
+  it('gives different rounds their own pictures', () => {
+    const seq = terms(...new Array<number>(12).fill(31));
+    const root = createRng('run');
+    const round1 = presentSequence(pictures, seq, root.fork('round-1'));
+    const round2 = presentSequence(pictures, seq, root.fork('round-2'));
+    expect(round1.map((s) => s.asset)).not.toEqual(round2.map((s) => s.asset));
+  });
+
+  it('presents every generated sequence, for any seed', () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 12 }), fc.integer({ min: 1, max: 60 }), (seed, count) => {
+        const round = createRng(seed);
+        const seq = generateSequence({ source: poolFor(pictures), count }, round.fork('sequence'));
+        for (const s of presentSequence(pictures, seq, round)) {
+          expect(IMAGES[s.value]).toContain(s.asset.imageId);
+        }
+      }),
+    );
+  });
+
   it('keeps each term and adds its asset, in order', () => {
     const out = presentSequence(pictures, terms(31, 1, 104), createRng('p'));
     expect(out.map((s) => s.value)).toEqual([31, 1, 104]);
@@ -185,6 +223,10 @@ describe('representation validation', () => {
     expectInvalid(() =>
       presentSequence(null as unknown as Representation<unknown>, terms(1), createRng(1)),
     );
+  });
+
+  it('freezes the built-in digits representation', () => {
+    expect(Object.isFrozen(digitRepresentation)).toBe(true);
   });
 
   it('accepts the longest id', () => {
