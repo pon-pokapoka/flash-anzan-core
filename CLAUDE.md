@@ -13,7 +13,8 @@ design rules; they apply to Claude too.
   either.
 - Work starts from a GitHub issue. Branch `issue-<N>-<short-name>` from
   `develop`; the PR targets `develop`.
-- Commit the failing tests first, push, then the source.
+- Commit the failing tests first, push and open a draft PR (CI shows
+  them red), then the source.
 - Before opening the PR, and again after substantial changes, run both
   reviewer subagents on the branch diff (`git diff develop...HEAD`):
   `code-reviewer` and `security-reviewer` (`.claude/agents/`). Fix their

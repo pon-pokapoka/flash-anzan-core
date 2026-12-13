@@ -6,7 +6,7 @@ Every change follows **issue → test → source**:
    criteria (use the Feature or Bug template).
 2. **Branch** `issue-<N>-<short-name>` from `develop`.
 3. **Tests first.** Commit tests that encode the acceptance criteria and
-   fail. Push, so CI shows them red.
+   fail. Push and open a draft PR, so CI shows them red.
 4. **Source.** Commit the smallest implementation that makes them pass,
    then refactor with the tests green.
 5. **Review.** Code and security review the branch diff, fix what they

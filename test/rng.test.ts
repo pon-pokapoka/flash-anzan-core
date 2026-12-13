@@ -69,8 +69,8 @@ describe('createRng', () => {
 
   it('pins known-answer vectors', () => {
     // Pinned from the first implementation; a change here breaks every replay.
-    expect(draws(createRng(0), 4)).toEqual(refStream(refHash('n:0', ROOT), 4));
-    expect(draws(createRng('flash'), 4)).toEqual(refStream(refHash('s:flash', ROOT), 4));
+    expect(draws(createRng(0), 4)).toEqual([448506859, 3613789443, 3625933366, 1155739929]);
+    expect(draws(createRng('flash'), 4)).toEqual([1223075482, 278182437, 3656402999, 3794863428]);
   });
 
   it('gives the same stream for the same seed', () => {
@@ -228,6 +228,10 @@ describe('fork', () => {
     const a = createRng(1).fork('a').fork('b');
     const b = createRng(1).fork('a').fork('b');
     expect(draws(a, 8)).toEqual(draws(b, 8));
+  });
+
+  it('rejects labels that are not strings', () => {
+    expect(() => createRng(1).fork(1 as unknown as string)).toThrow(TypeError);
   });
 
   it('rejects over-long labels', () => {
