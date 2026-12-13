@@ -21,7 +21,7 @@ import { createRng } from './rng.js';
 import { buildSchedule, type CountdownOptions, type Schedule, type Timing } from './schedule.js';
 import { get, intIn, invalid, isRecord } from './validate.js';
 
-/** The highest round number. */
+/** The highest round number; `start` after it changes nothing. */
 export const MAX_ROUND = 1_000_000;
 
 export interface SessionConfig<A> {
@@ -44,13 +44,17 @@ export interface PreparedRound<A> {
 
 export type Phase = 'idle' | 'countdown' | 'flashing' | 'answering' | 'result';
 
-export interface RoundResult {
-  readonly roundIndex: number;
-  readonly result: AnswerResult;
+/** Running totals over the session's answered rounds. */
+export interface SessionStats {
+  readonly answered: number;
+  readonly correct: number;
 }
 
 export interface SessionState<A> {
-  /** The configuration, as given to {@link initialState}. Do not mutate it. */
+  /**
+   * A frozen copy of the configuration's data (seed, sequence, schedule);
+   * the representation is kept as given.
+   */
   readonly config: SessionConfig<A>;
   readonly phase: Phase;
   /** The round being played, or, when idle, the round `start` will play. */
@@ -59,7 +63,7 @@ export interface SessionState<A> {
   readonly round: PreparedRound<A> | null;
   /** Host time the round started; null when idle. */
   readonly startedAtMs: number | null;
-  /** Host time of the last applied tick (or the start). */
+  /** Host time of the start or of the last tick that applied an event. */
   readonly lastTickMs: number | null;
   /** How many of the round's schedule events have been applied. */
   readonly cursor: number;
@@ -76,18 +80,27 @@ export interface SessionState<A> {
   readonly promptAtMs: number | null;
   /** This round's result; null until answered. */
   readonly result: AnswerResult | null;
-  /** Results of every answered round, oldest first. */
-  readonly results: readonly RoundResult[];
+  /**
+   * Totals over all answered rounds. The core keeps no per-round history,
+   * so long sessions stay O(1); collect results through `subscribe`.
+   */
+  readonly stats: SessionStats;
 }
 
 export type SessionAction =
   /** Start the next round (from idle or result). */
   | { readonly type: 'start'; readonly atMs: number }
-  /** The host clock advanced; apply every event now due. */
+  /**
+   * The host clock advanced; apply every event now due. A tick with no
+   * event due changes nothing.
+   */
   | { readonly type: 'tick'; readonly atMs: number }
-  /** The player submitted `input`. Empty input is ignored. */
+  /**
+   * The player submitted `input`. Ignored when empty, or when `atMs` is
+   * before the prompt appeared.
+   */
   | { readonly type: 'answer'; readonly input: string; readonly atMs: number }
-  /** Abandon the round; the next start plays a new one. */
+  /** Abandon the round; the next start plays the next round number. */
   | { readonly type: 'abort' };
 
 /**
@@ -120,7 +133,34 @@ export function prepareRound<A>(config: SessionConfig<A>, roundIndex: number): P
     ...(countdown === undefined ? {} : { countdown: countdown as CountdownOptions }),
   });
   const stimuli = presentSequence(get(c, 'representation') as Representation<A>, terms, round);
-  return { terms, stimuli, schedule };
+  return Object.freeze({
+    terms: Object.freeze(terms.map((t) => Object.freeze(t))),
+    stimuli: Object.freeze(stimuli.map((t) => Object.freeze(t))),
+    schedule: Object.freeze({
+      events: Object.freeze(schedule.events.map((e) => Object.freeze(e))),
+      durationMs: schedule.durationMs,
+    }),
+  });
+}
+
+function deepFreeze<T>(x: T): T {
+  if (typeof x === 'object' && x !== null) {
+    for (const v of Object.values(x)) deepFreeze(v);
+    Object.freeze(x);
+  }
+  return x;
+}
+
+/**
+ * The configuration's data, copied and frozen so later changes to the
+ * caller's object cannot alter rounds (or replays). It has already been
+ * validated, so it is plain JSON data.
+ */
+function snapshot<A>(config: SessionConfig<A>): SessionConfig<A> {
+  const data = JSON.parse(
+    JSON.stringify({ seed: config.seed, sequence: config.sequence, schedule: config.schedule }),
+  ) as Pick<SessionConfig<A>, 'seed' | 'sequence' | 'schedule'>;
+  return Object.freeze({ ...deepFreeze(data), representation: config.representation });
 }
 
 /**
@@ -130,8 +170,10 @@ export function prepareRound<A>(config: SessionConfig<A>, roundIndex: number): P
  */
 export function initialState<A>(config: SessionConfig<A>): SessionState<A> {
   prepareRound(config, 0);
+  const frozen = snapshot(config);
+  prepareRound(frozen, 0); // the copy must behave like the original
   return Object.freeze({
-    config,
+    config: frozen,
     phase: 'idle',
     roundIndex: 0,
     round: null,
@@ -143,15 +185,15 @@ export function initialState<A>(config: SessionConfig<A>): SessionState<A> {
     droppedShows: 0,
     promptAtMs: null,
     result: null,
-    results: [],
+    stats: Object.freeze({ answered: 0, correct: 0 }),
   });
 }
 
 const freeze = <A>(s: SessionState<A>): SessionState<A> => Object.freeze(s);
 
 function hostTime(x: unknown): number {
-  if (typeof x !== 'number' || !Number.isFinite(x) || x < 0) {
-    throw invalid('atMs must be a finite number of ms, at least 0');
+  if (typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > Number.MAX_SAFE_INTEGER) {
+    throw invalid('atMs must be a number of ms from 0 to Number.MAX_SAFE_INTEGER');
   }
   return x;
 }
@@ -193,7 +235,7 @@ function advance<A>(s: SessionState<A>, atMs: number): SessionState<A> {
         break;
     }
   }
-  if (cursor === s.cursor && atMs === s.lastTickMs) return s;
+  if (cursor === s.cursor) return s; // nothing was due
   return freeze({
     ...s,
     phase,
@@ -207,6 +249,7 @@ function advance<A>(s: SessionState<A>, atMs: number): SessionState<A> {
 }
 
 function startRound<A>(s: SessionState<A>, roundIndex: number, atMs: number): SessionState<A> {
+  if (roundIndex > MAX_ROUND) return s; // the last round has been played
   const round = prepareRound(s.config, roundIndex);
   const started = freeze<A>({
     ...s,
@@ -253,6 +296,7 @@ export function reduce<A>(state: SessionState<A>, action: SessionAction): Sessio
       if (state.phase !== 'answering' || state.round === null || state.promptAtMs === null) {
         return state;
       }
+      if (atMs < state.promptAtMs) return state; // before the prompt appeared
       const parsed = parseAnswer(input);
       if (!parsed.ok && parsed.error === 'empty') return state;
       const result = checkAnswer(state.round.terms, input, {
@@ -263,7 +307,10 @@ export function reduce<A>(state: SessionState<A>, action: SessionAction): Sessio
         ...state,
         phase: 'result',
         result,
-        results: [...state.results, { roundIndex: state.roundIndex, result }],
+        stats: Object.freeze({
+          answered: state.stats.answered + 1,
+          correct: state.stats.correct + (result.correct ? 1 : 0),
+        }),
       });
     }
     case 'abort':
@@ -271,7 +318,7 @@ export function reduce<A>(state: SessionState<A>, action: SessionAction): Sessio
       return freeze<A>({
         ...state,
         phase: 'idle',
-        roundIndex: state.roundIndex + 1,
+        roundIndex: Math.min(state.roundIndex + 1, MAX_ROUND + 1),
         round: null,
         startedAtMs: null,
         lastTickMs: null,
@@ -297,8 +344,12 @@ export interface Session<A> {
   abort(): boolean;
   /**
    * Calls `listener` after every change. Returns a function that removes
-   * it. If listeners throw, all are still called; the first error is then
-   * rethrown from the action (the state has already changed).
+   * it (at once, even during a notification). A listener may dispatch:
+   * the new state is applied immediately, and listeners are then called
+   * again with the latest state, so none sees states out of order
+   * (intermediate states may be skipped). If listeners throw, all are
+   * still called; the first error is rethrown from the outermost action
+   * (the state has already changed).
    */
   subscribe(listener: (state: SessionState<A>) => void): () => void;
 }
@@ -311,19 +362,36 @@ export function createSession<A>(config: SessionConfig<A>): Session<A> {
   let state = initialState(config);
   const listeners = new Set<(state: SessionState<A>) => void>();
 
+  let notifying = false;
+
+  const notify = (): void => {
+    notifying = true;
+    let failure: { error: unknown } | null = null;
+    try {
+      let notified: SessionState<A> | null = null;
+      while (notified !== state) {
+        notified = state;
+        for (const listener of [...listeners]) {
+          if (state !== notified) break; // a listener dispatched: start over
+          if (!listeners.has(listener)) continue;
+          try {
+            listener(notified);
+          } catch (error) {
+            failure ??= { error };
+          }
+        }
+      }
+    } finally {
+      notifying = false;
+    }
+    if (failure !== null) throw failure.error;
+  };
+
   const dispatch = (action: SessionAction): boolean => {
     const next = reduce(state, action);
     if (next === state) return false;
     state = next;
-    let failure: { error: unknown } | null = null;
-    for (const listener of [...listeners]) {
-      try {
-        listener(next);
-      } catch (error) {
-        failure ??= { error };
-      }
-    }
-    if (failure !== null) throw failure.error;
+    if (!notifying) notify(); // otherwise the running notify picks it up
     return true;
   };
 

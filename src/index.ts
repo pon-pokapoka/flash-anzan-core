@@ -64,9 +64,9 @@ export {
   reduce,
   type Phase,
   type PreparedRound,
-  type RoundResult,
   type Session,
   type SessionAction,
   type SessionConfig,
   type SessionState,
+  type SessionStats,
 } from './session.js';

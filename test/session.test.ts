@@ -11,6 +11,7 @@ import { createRng } from '../src/rng.js';
 import {
   createSession,
   initialState,
+  MAX_ROUND,
   prepareRound,
   reduce,
   type SessionAction,
@@ -61,7 +62,7 @@ describe('a full round on a fake clock', () => {
 
     s.start(10_000);
     expect(s.getState()).toMatchObject({ phase: 'countdown', countdown: 3, shown: null });
-    s.tick(10_999);
+    expect(s.tick(10_999)).toBe(false); // nothing due: no change
     expect(s.getState().countdown).toBe(3);
     s.tick(11_000);
     expect(s.getState().countdown).toBe(2);
@@ -88,7 +89,7 @@ describe('a full round on a fake clock', () => {
     const done = s.getState();
     expect(done.phase).toBe('result');
     expect(done.result).toMatchObject({ correct: true, expected: sum, responseMs: 2500 });
-    expect(done.results).toEqual([{ roundIndex: 0, result: done.result }]);
+    expect(done.stats).toEqual({ answered: 1, correct: 1 });
     expect(done.droppedShows).toBe(0);
   });
 
@@ -98,6 +99,40 @@ describe('a full round on a fake clock', () => {
     expect(s.getState()).toMatchObject({
       phase: 'flashing',
       shown: prepareRound(config, 0).stimuli[0],
+    });
+  });
+
+  it('ignores an answer timed before the prompt', () => {
+    const s = createSession(config);
+    s.start(0);
+    s.tick(5000);
+    expect(s.answer('1', 4999)).toBe(false);
+    expect(s.getState().phase).toBe('answering');
+  });
+
+  it('runs with total timing too', () => {
+    const s = createSession({
+      ...config,
+      schedule: { timing: { kind: 'total', totalMs: 900, showPercent: 50 } },
+    });
+    s.start(0);
+    expect(s.getState().phase).toBe('flashing');
+    s.tick(899); // numbers 1 and 2 both come and go within this jump
+    expect(s.getState()).toMatchObject({ phase: 'flashing', shown: null, droppedShows: 2 });
+    s.tick(900);
+    expect(s.getState()).toMatchObject({ phase: 'answering', promptAtMs: 900 });
+  });
+
+  it('does not count a hide and the next show at the same ms as a drop', () => {
+    const s = createSession({
+      ...config,
+      schedule: { timing: { kind: 'fixed', flashMs: 300, gapMs: 0 } },
+    });
+    s.start(0);
+    s.tick(300); // hide 0 and show 1 at the same moment
+    expect(s.getState()).toMatchObject({
+      droppedShows: 0,
+      shown: prepareRound(config, 0).stimuli[1],
     });
   });
 
@@ -151,6 +186,17 @@ describe('late ticks', () => {
     expect(s.tick(3500)).toBe(false);
     expect(s.getState()).toBe(before);
   });
+
+  it('a tick at the start time changes nothing', () => {
+    const s = createSession(config);
+    s.start(500);
+    expect(s.tick(500)).toBe(false);
+  });
+
+  it('rejects times beyond the safe-integer range', () => {
+    const s = createSession(config);
+    expect(() => s.start(2 ** 60)).toThrow(ConfigError);
+  });
 });
 
 describe('abort and restart', () => {
@@ -162,7 +208,47 @@ describe('abort and restart', () => {
     expect(s.getState()).toMatchObject({ phase: 'idle', roundIndex: 1, round: null, shown: null });
     s.start(100_000);
     expect(s.getState().round).toEqual(prepareRound(config, 1));
-    expect(s.getState().results).toEqual([]);
+    expect(s.getState().stats).toEqual({ answered: 0, correct: 0 });
+  });
+
+  it.each([
+    ['answering', 4800],
+    ['flashing', 3000],
+  ])('abort from %s', (phase, at) => {
+    const s = createSession(config);
+    s.start(0);
+    s.tick(at);
+    expect(s.getState().phase).toBe(phase);
+    expect(s.abort()).toBe(true);
+    expect(s.getState()).toMatchObject({ phase: 'idle', roundIndex: 1 });
+  });
+
+  it('abort from result keeps the stats', () => {
+    const s = createSession(config);
+    s.start(0);
+    s.tick(4800);
+    s.answer('0', 4900);
+    s.abort();
+    expect(s.getState()).toMatchObject({ phase: 'idle', roundIndex: 1, result: null });
+    expect(s.getState().stats.answered).toBe(1);
+  });
+
+  it('stops after MAX_ROUND', () => {
+    const base = initialState(config);
+    const last: SessionState<string> = { ...base, roundIndex: MAX_ROUND };
+    const started = reduce(last, { type: 'start', atMs: 0 });
+    expect(started.roundIndex).toBe(MAX_ROUND);
+    const finished = reduce(reduce(started, { type: 'tick', atMs: 4800 }), {
+      type: 'answer',
+      input: '1',
+      atMs: 4900,
+    });
+    expect(finished.phase).toBe('result');
+    expect(reduce(finished, { type: 'start', atMs: 6000 })).toBe(finished);
+    const aborted = reduce(finished, { type: 'abort' });
+    expect(aborted.roundIndex).toBe(MAX_ROUND + 1);
+    expect(reduce(aborted, { type: 'start', atMs: 7000 })).toBe(aborted);
+    expect(reduce(aborted, { type: 'abort' })).toBe(aborted);
   });
 
   it('start after a result begins the next round and keeps the results', () => {
@@ -172,7 +258,7 @@ describe('abort and restart', () => {
     s.answer('0', 4900);
     s.start(6000);
     expect(s.getState()).toMatchObject({ phase: 'countdown', roundIndex: 1 });
-    expect(s.getState().results).toHaveLength(1);
+    expect(s.getState().stats.answered).toBe(1);
   });
 });
 
@@ -221,7 +307,8 @@ describe('illegal actions', () => {
 
 describe('reduce', () => {
   it('is pure: same inputs give equal states, and inputs are not changed', () => {
-    const a = Object.freeze(initialState(config));
+    const a = initialState(config);
+    expect(Object.isFrozen(a)).toBe(true);
     const b1 = reduce(a, { type: 'start', atMs: 0 });
     const b2 = reduce(a, { type: 'start', atMs: 0 });
     expect(b1).toEqual(b2);
@@ -229,20 +316,38 @@ describe('reduce', () => {
     expect(Object.isFrozen(b1)).toBe(true);
   });
 
-  it('replays a recorded action log to the same states', () => {
+  it('replays a recorded action log to the expected states', () => {
+    const terms = prepareRound(config, 0).terms;
+    const sum = terms.reduce((a, t) => a + t.sign * t.value, 0);
     const log: SessionAction[] = [
       { type: 'start', atMs: 0 },
       { type: 'tick', atMs: 3100 },
       { type: 'tick', atMs: 4900 },
-      { type: 'answer', input: '12', atMs: 6000 },
+      { type: 'answer', input: String(sum), atMs: 6000 },
       { type: 'start', atMs: 7000 },
       { type: 'abort' },
     ];
-    const run = (): SessionState<string>[] => {
-      let s = initialState(config);
-      return log.map((action) => (s = reduce(s, action)));
-    };
-    expect(run()).toEqual(run());
+    let s = initialState(config);
+    const seen = log.map((action) => {
+      s = reduce(s, action);
+      return [s.phase, s.roundIndex, s.cursor, s.promptAtMs, s.result?.responseMs ?? null];
+    });
+    expect(seen).toEqual([
+      ['countdown', 0, 1, null, null],
+      ['flashing', 0, 4, null, null],
+      ['answering', 0, 10, 4900, null],
+      ['result', 0, 10, 4900, 1100],
+      ['countdown', 1, 1, null, null],
+      ['idle', 2, 0, null, null],
+    ]);
+    expect(s.stats).toEqual({ answered: 1, correct: 1 });
+  });
+
+  it('freezes the round it prepares', () => {
+    const round = prepareRound(config, 0);
+    expect(Object.isFrozen(round.terms)).toBe(true);
+    expect(Object.isFrozen(round.terms[0])).toBe(true);
+    expect(Object.isFrozen(round.schedule.events)).toBe(true);
   });
 
   it('keeps its invariants under any sequence of actions', () => {
@@ -259,8 +364,17 @@ describe('reduce', () => {
     fc.assert(
       fc.property(fc.array(action, { maxLength: 40 }), (actions) => {
         let s = initialState(config);
+        let answers = 0;
         for (const a of actions) {
+          const before = s;
           s = reduce(s, a);
+          if (a.type === 'answer' && s !== before) answers++;
+          if (before.round !== null && s.round === before.round && before.lastTickMs !== null) {
+            expect(s.lastTickMs ?? 0).toBeGreaterThanOrEqual(before.lastTickMs);
+          }
+          expect(s.cursor).toBeLessThanOrEqual(s.round?.schedule.events.length ?? 0);
+          expect(s.droppedShows).toBeLessThanOrEqual(config.sequence.count);
+          expect(s.stats.answered).toBe(answers);
           expect(s.shown === null || s.phase === 'flashing').toBe(true);
           expect(s.countdown === null || s.phase === 'countdown').toBe(true);
           expect(s.round === null).toBe(s.phase === 'idle');
@@ -285,6 +399,30 @@ describe('subscribe', () => {
     off();
     s.tick(1000);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('never shows listeners states out of order when one dispatches', () => {
+    const s = createSession(config);
+    const seenByB: string[] = [];
+    s.subscribe((state) => {
+      if (state.phase === 'countdown' && state.countdown === 3) s.tick(3000);
+    });
+    s.subscribe((state) => seenByB.push(`${state.phase}:${String(state.cursor)}`));
+    s.start(0);
+    expect(seenByB).toEqual(['flashing:4']);
+    expect(s.getState().phase).toBe('flashing');
+  });
+
+  it('stops calling a listener removed during a notification', () => {
+    const s = createSession(config);
+    const late = vi.fn();
+    let off = (): void => undefined;
+    s.subscribe(() => {
+      off();
+    });
+    off = s.subscribe(late);
+    s.start(0);
+    expect(late).not.toHaveBeenCalled();
   });
 
   it('still notifies every listener when one throws, then rethrows', () => {
@@ -314,6 +452,19 @@ describe('configuration', () => {
       createSession(bad({ schedule: { timing: { kind: 'fixed', flashMs: 0, gapMs: 0 } } })),
     ).toThrow(ConfigError);
     expect(() => createSession(bad({ seed: { s: 1 } as unknown as string }))).toThrow();
+  });
+
+  it('is snapshotted: changing the original afterwards changes nothing', () => {
+    const mine = {
+      ...config,
+      sequence: { ...config.sequence, source: { kind: 'digits' as const, digits: 1 } },
+    };
+    const s = createSession(mine);
+    (mine.sequence.source as { digits: number }).digits = 5;
+    (mine as { seed: string }).seed = 'other';
+    s.start(0);
+    expect(s.getState().round).toEqual(prepareRound(config, 0));
+    expect(Object.isFrozen(s.getState().config.sequence)).toBe(true);
   });
 
   it('rejects configs and schedules that are not objects', () => {
