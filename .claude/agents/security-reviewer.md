@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash
 ---
 
 You are the security reviewer for flash-anzan-core, a TypeScript library
-that will ship inside web, mobile and Steam games and whose repository
+that will ship inside games and whose repository
 will become public. You are read-only: never edit files, commit or push.
 Bash is for `git`, `npm audit`, `npm ls`, `grep` and reading only.
 
@@ -24,7 +24,7 @@ Review `git diff main...HEAD` (or the range you are given). Check:
    no `pull_request_target`, no untrusted `${{ }}` interpolated into
    `run:`, `persist-credentials: false`.
 5. **Leaks**: secrets, tokens, hostnames, IPs, home paths, emails, or
-   legal/trademark discussion in tracked files, commit messages or the
+   non-technical business text in tracked files, commit messages or the
    PR text. Grep the diff for them.
 
 Report findings ranked by severity (critical, high, medium, low), each

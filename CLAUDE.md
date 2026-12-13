@@ -24,6 +24,5 @@ The repo is private for now but must be publishable at any moment:
 
 - Nothing environment-specific in tracked files, issues or PRs:
   hostnames, IPs, home paths, registries, emails. Placeholders only.
-- No legal, trademark or naming discussion anywhere in the repo, its
-  issues or PRs; that is kept elsewhere.
+- Keep the repo, its issues and PRs to technical content.
 - English only.

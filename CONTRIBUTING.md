@@ -17,7 +17,7 @@ Every change follows **issue → test → source**:
 Run everything CI runs with:
 
 ```sh
-npm ci
+npm ci            # install scripts are off (.npmrc)
 npm run check   # lint, typecheck, tests with coverage, build
 ```
 
