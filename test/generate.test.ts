@@ -181,10 +181,74 @@ describe('determinism', () => {
   });
 });
 
+// Literal outputs. Stored replays depend on them: a change here is a
+// breaking change to the replay format.
+describe('known-answer vectors', () => {
+  const signed = (terms: readonly Term[]): number[] => terms.map((t) => t.sign * t.value);
+
+  it.each<[string, SequenceOptions, number[]]>([
+    [
+      'digits',
+      { source: { kind: 'digits', digits: 2 }, count: 10 },
+      [70, 83, 76, 21, 55, 11, 35, 81, 42, 76],
+    ],
+    [
+      'wide digits, distinct, excluded',
+      {
+        source: { kind: 'digits', digits: 12 },
+        count: 4,
+        distinct: true,
+        exclude: [100_000_000_000],
+      },
+      [423054887990, 733888823307, 433872957139, 948177341963],
+    ],
+    [
+      'range, noAdjacentRepeat, subtraction',
+      {
+        source: { kind: 'range', min: 1, max: 9 },
+        count: 12,
+        noAdjacentRepeat: true,
+        subtraction: { probability: 0.4 },
+      },
+      [7, -1, -2, 9, -5, -3, 9, -2, -7, 4, 5, 1],
+    ],
+    [
+      'weighted pool with gaps, distinct, excluded',
+      {
+        source: {
+          kind: 'pool',
+          values: [1, 3, 31, 42, 45, 51, 57, 104, 110],
+          weights: [1, 2, 3, 1, 1, 1, 1, 2, 1],
+        },
+        count: 8,
+        distinct: true,
+        exclude: [45],
+      },
+      [1, 31, 3, 110, 42, 57, 104, 51],
+    ],
+    [
+      'negative totals allowed',
+      {
+        source: { kind: 'range', min: 1, max: 9 },
+        count: 8,
+        subtraction: { probability: 1, allowNegativeTotal: true },
+      },
+      [7, -4, -1, -8, -6, -4, -5, -8],
+    ],
+  ])('%s', (_name, options, expected) => {
+    expect(signed(gen(options, 'kat'))).toEqual(expected);
+  });
+
+  it('accepts weights summing to exactly MAX_WEIGHT_TOTAL', () => {
+    expect(
+      gen({ source: { kind: 'pool', values: [1, 2], weights: [2 ** 31, 2 ** 31] }, count: 3 }),
+    ).toHaveLength(3);
+  });
+});
+
 describe('validation', () => {
   const ok: SequenceOptions = { source: { kind: 'range', min: 1, max: 9 }, count: 5 };
-  const bad = (patch: Record<string, unknown>): SequenceOptions =>
-    ({ ...ok, ...patch }) as unknown as SequenceOptions;
+  const bad = (patch: Record<string, unknown>): SequenceOptions => ({ ...ok, ...patch });
 
   it.each([
     ['count 0', { count: 0 }],
@@ -209,7 +273,7 @@ describe('validation', () => {
     ['fractional weight', { source: { kind: 'pool', values: [1, 2], weights: [1, 0.5] } }],
     [
       'weights total too large',
-      { source: { kind: 'pool', values: [1, 2], weights: [2 ** 31, 2 ** 31] } },
+      { source: { kind: 'pool', values: [1, 2], weights: [2 ** 31, 2 ** 31 + 1] } },
     ],
     ['unknown source kind', { source: { kind: 'dice' } }],
     ['missing source', { source: undefined }],
