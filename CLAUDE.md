@@ -8,10 +8,14 @@ design rules; they apply to Claude too.
 
 ## Workflow
 
-- Work starts from a GitHub issue. Branch `issue-<N>-<short-name>`.
+- `develop` is the default and integration branch; `main` holds releases
+  only (CONTRIBUTING.md → Branches and releases). Never push directly to
+  either.
+- Work starts from a GitHub issue. Branch `issue-<N>-<short-name>` from
+  `develop`; the PR targets `develop`.
 - Commit the failing tests first, push, then the source.
 - Before opening the PR, and again after substantial changes, run both
-  reviewer subagents on the branch diff (`git diff main...HEAD`):
+  reviewer subagents on the branch diff (`git diff develop...HEAD`):
   `code-reviewer` and `security-reviewer` (`.claude/agents/`). Fix their
   findings or note in the PR why one is rejected; summarise both reviews
   in the PR body.

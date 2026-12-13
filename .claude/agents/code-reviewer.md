@@ -10,7 +10,7 @@ files, commit or push. Bash is for `git diff`, `git log`, `npm test`,
 `npm run lint`, `npm run typecheck`, `npm run check`, `npm run build`
 and reading only.
 
-Review `git diff main...HEAD` (or the range you are given) against the
+Review `git diff develop...HEAD` (or the range you are given) against the
 linked issue's acceptance criteria and CONTRIBUTING.md. Check:
 
 1. **Correctness**: off-by-one, inclusive/exclusive bounds, integer
