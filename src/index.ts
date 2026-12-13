@@ -56,3 +56,17 @@ export {
   type ParseResult,
   type UnparsedAnswer,
 } from './answer.js';
+export {
+  createSession,
+  initialState,
+  MAX_ROUND,
+  prepareRound,
+  reduce,
+  type Phase,
+  type PreparedRound,
+  type Session,
+  type SessionAction,
+  type SessionConfig,
+  type SessionState,
+  type SessionStats,
+} from './session.js';
