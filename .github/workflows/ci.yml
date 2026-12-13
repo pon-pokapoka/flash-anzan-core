@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Only superseded PR runs; every commit on main or develop keeps a finished run.
+  # Only superseded PR runs; every push to main/develop keeps a finished run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

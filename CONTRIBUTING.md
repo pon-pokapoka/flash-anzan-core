@@ -17,22 +17,29 @@ Every change follows **issue → test → source**:
 ## Branches and releases
 
 - `develop` is the default branch: all issue branches start from it and
-  merge back into it.
-- `main` holds releases only. To release, bump `version` in
-  `package.json` on `develop`, open a PR from `develop` into `main`,
-  merge it with a merge commit, and tag the merge commit `v<version>`.
-- Nobody pushes directly to `develop` or `main`.
-- A `release/<version>` branch is cut from `develop` only when a release
-  needs fixes while `develop` moves on; it merges into `main` and back
-  into `develop`. An urgent fix to a release is a `hotfix/<name>` branch
-  from `main`, merged into both.
+  merge back into it. `main` holds releases only.
+- Nobody pushes directly to `develop` or `main`; every change is a PR,
+  merged with a merge commit.
 
-Run everything CI runs with:
+**Release** `<version>`:
 
-```sh
-npm ci            # install scripts are off (.npmrc)
-npm run check   # lint, typecheck, tests with coverage, build
-```
+1. Open a release issue. On `issue-<N>-release-<version>`, bump
+   `version` in `package.json`; PR it into `develop`.
+2. Open a PR from `develop` into `main` (review range
+   `git diff main...develop`) and merge it once CI is green.
+3. Tag the merge commit with a signed, annotated tag:
+   `git fetch origin && git tag -s v<version> -m v<version> origin/main && git push origin v<version>`.
+4. Open a PR from `main` into `develop` and merge it, so `develop`
+   carries the release merge commit and its tag.
+
+**Stabilising a release** while `develop` moves on: cut
+`release/<version>` from `develop`. Fixes are issue branches PR'd into
+it; then PR it into `main` (steps 2–4 with `release/<version>` in place
+of `develop`).
+
+**Urgent fix to a release**: branch `issue-<N>-<name>` from `main`, fix
+it and bump the patch version, PR it into `main`, tag as in step 3, then
+PR `main` into `develop`.
 
 ## Design rules
 
