@@ -96,7 +96,12 @@ describe('presentSequence', () => {
 
   it('pins its output (replays depend on it)', () => {
     const out = presentSequence(pictures, terms(1, 31, 104, 31), createRng('kat'));
-    expect(out.map((s) => s.asset)).toMatchSnapshot();
+    expect(out.map((s) => s.asset)).toEqual([
+      { imageId: 'crab-a', rotation: 180 },
+      { imageId: 'andromeda-b', rotation: 0 },
+      { imageId: 'sombrero-b', rotation: 270 },
+      { imageId: 'andromeda-b', rotation: 180 },
+    ]);
   });
 
   it('does not depend on how much the root rng was used', () => {
@@ -123,7 +128,7 @@ describe('presentSequence', () => {
   });
 
   it('rejects values the variant cannot show, before presenting any', () => {
-    const present = vi.fn(pictures.present);
+    const present = vi.fn((value: number, rng: Rng) => pictures.present(value, rng));
     const spy: Representation<ImageAsset> = { ...pictures, present };
     expectInvalid(() => presentSequence(spy, terms(1, 31, 40), createRng(1)));
     expect(present).not.toHaveBeenCalled();
@@ -143,12 +148,20 @@ describe('presentSequence', () => {
     expectInvalid(() =>
       presentSequence(digitRepresentation, 'x' as unknown as Term[], createRng(1)),
     );
+    expectInvalid(() =>
+      presentSequence(digitRepresentation, [null] as unknown as Term[], createRng(1)),
+    );
+    expectInvalid(() =>
+      presentSequence(digitRepresentation, terms(...new Array<number>(1001).fill(1)), createRng(1)),
+    );
   });
 });
 
 describe('representation validation', () => {
-  const withPatch = (patch: Record<string, unknown>): Representation<unknown> =>
-    ({ ...pictures, ...patch }) as Representation<unknown>;
+  const withPatch = (patch: Record<string, unknown>): Representation<unknown> => ({
+    ...pictures,
+    ...patch,
+  });
 
   it.each<[string, Record<string, unknown>]>([
     ['empty id', { id: '' }],
@@ -166,6 +179,12 @@ describe('representation validation', () => {
     ['present not a function', { present: 'image' }],
   ])('rejects %s', (_name, patch) => {
     expectInvalid(() => presentSequence(withPatch(patch), terms(1), createRng(1)));
+  });
+
+  it('rejects a representation that is not an object', () => {
+    expectInvalid(() =>
+      presentSequence(null as unknown as Representation<unknown>, terms(1), createRng(1)),
+    );
   });
 
   it('accepts the longest id', () => {
