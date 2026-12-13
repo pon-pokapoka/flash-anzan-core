@@ -6,7 +6,7 @@
  * malformed input gives a typed error instead of throwing.
  */
 import { readTerms, type Term } from './generate.js';
-import { intIn, invalid, isRecord, get } from './validate.js';
+import { get, invalid, isRecord } from './validate.js';
 
 /** The longest input looked at, in UTF-16 code units (whitespace included). */
 export const MAX_ANSWER_LENGTH = 32;
@@ -24,26 +24,42 @@ export type ParseResult =
   | { readonly ok: true; readonly value: number }
   | { readonly ok: false; readonly error: ParseError };
 
+/** Times on the host's clock, in ms; fractions are fine (performance.now()). */
 export interface AnswerTiming {
-  /** When the answer prompt appeared, in ms on the host's clock. */
+  /** When the answer prompt appeared. */
   readonly promptAtMs: number;
-  /** When the player submitted, on the same clock. */
+  /** When the player submitted. */
   readonly answeredAtMs: number;
 }
 
-export interface AnswerResult {
-  readonly correct: boolean;
+interface ResultBase {
   readonly expected: number;
-  /** The parsed answer, or null if the input did not parse. */
-  readonly given: number | null;
-  readonly error: ParseError | null;
-  /** answeredAtMs − promptAtMs, or null without timing. */
+  /**
+   * answeredAtMs - promptAtMs; null without timing, or when the answer
+   * time is before the prompt time (a clock that went backwards).
+   */
   readonly responseMs: number | null;
 }
 
+/** The input parsed: right or wrong. */
+export interface ParsedAnswer extends ResultBase {
+  readonly correct: boolean;
+  readonly given: number;
+  readonly error: null;
+}
+
+/** The input did not parse: always wrong. */
+export interface UnparsedAnswer extends ResultBase {
+  readonly correct: false;
+  readonly given: null;
+  readonly error: ParseError;
+}
+
+export type AnswerResult = ParsedAnswer | UnparsedAnswer;
+
 /**
- * The sum of the terms, with signs. Always exact: at most 1000 terms of
- * at most 10^12 − 1 stay far below 2^53.
+ * The sum of the terms, with signs. Always exact: at most MAX_COUNT terms
+ * of at most MAX_VALUE stay below 2^53 (checked in the tests).
  * @throws {ConfigError} `invalid` for malformed terms.
  */
 export function expectedAnswer(terms: readonly Term[]): number {
@@ -52,12 +68,42 @@ export function expectedAnswer(terms: readonly Term[]): number {
   return sum === 0 ? 0 : sum; // never -0
 }
 
-const WHITESPACE = new Set([' ', '\t', '\n', '\r', '\f', '\v', ' ', '　']);
-const MINUS = new Set(['-', '－', '−']); // ASCII, full-width, minus sign
+// Characters a player may type, including what Japanese IMEs produce
+// (the minus key gives U+30FC, the comma key U+3001 in hiragana mode).
+const WHITESPACE = new Set([
+  ' ',
+  '\t',
+  '\n',
+  '\r',
+  '\f',
+  '\v',
+  ' ', // no-break space
+  ' ', // figure space
+  ' ', // thin space
+  ' ', // narrow no-break space
+  '　', // ideographic space
+]);
+const MINUS = new Set([
+  '-',
+  '‐', // hyphen
+  '‑', // non-breaking hyphen
+  '‒', // figure dash
+  '–', // en dash
+  '−', // minus sign
+  'ー', // katakana prolonged sound mark (IME minus key)
+  '﹣', // small hyphen-minus
+  '－', // full-width hyphen-minus
+  'ｰ', // half-width prolonged sound mark
+]);
 const PLUS = new Set(['+', '＋']);
-const SEPARATOR = new Set([',', '，']); // ASCII and full-width comma
+const SEPARATOR = new Set([
+  ',',
+  '、', // ideographic comma (IME comma key)
+  '，', // full-width comma
+  '､', // half-width ideographic comma
+]);
 /** The most significant digits a safe integer can have. */
-const MAX_DIGITS = 16;
+const MAX_SAFE_DIGITS = 16;
 
 /** 0–9 for an ASCII or full-width digit, otherwise -1. */
 function digitOf(c: string): number {
@@ -72,7 +118,8 @@ const fail = (error: ParseError): ParseResult => ({ ok: false, error });
 /**
  * Reads a whole number typed by the player: optional surrounding
  * whitespace, an optional sign, then ASCII or full-width digits,
- * optionally grouped in threes by commas ("1,234"). Never throws.
+ * optionally grouped in threes by commas ("1,234"; a grouped number may
+ * not start with 0). Never throws.
  */
 export function parseAnswer(input: string): ParseResult {
   if (typeof input !== 'string') return fail('not-a-number');
@@ -105,6 +152,7 @@ export function parseAnswer(input: string): ParseResult {
     } else if (SEPARATOR.has(c)) {
       // The first group has 1–3 digits, every later one exactly 3.
       if (group === 0 || group > 3 || (grouped && group !== 3)) return fail('not-a-number');
+      if (!grouped && digits[0] === 0) return fail('not-a-number'); // e.g. 0,001
       grouped = true;
       group = 0;
     } else {
@@ -115,28 +163,31 @@ export function parseAnswer(input: string): ParseResult {
 
   let firstNonZero = 0;
   while (firstNonZero < digits.length - 1 && digits[firstNonZero] === 0) firstNonZero++;
-  if (digits.length - firstNonZero > MAX_DIGITS) return fail('out-of-range');
+  if (digits.length - firstNonZero > MAX_SAFE_DIGITS) return fail('out-of-range');
   let value = 0;
   for (const d of digits.slice(firstNonZero)) value = value * 10 + d;
   if (value > Number.MAX_SAFE_INTEGER) return fail('out-of-range');
   return { ok: true, value: negative && value !== 0 ? -value : value };
 }
 
-function readTiming(x: unknown): number {
+function time(x: unknown, what: string): number {
+  if (typeof x !== 'number' || !Number.isFinite(x) || x < 0) {
+    throw invalid(`${what} must be a finite number of ms, at least 0`);
+  }
+  return x;
+}
+
+function readTiming(x: unknown): number | null {
   if (!isRecord(x)) throw invalid('timing must be an object');
-  const promptAtMs = intIn(get(x, 'promptAtMs'), 0, Number.MAX_SAFE_INTEGER, 'promptAtMs');
-  const answeredAtMs = intIn(
-    get(x, 'answeredAtMs'),
-    promptAtMs,
-    Number.MAX_SAFE_INTEGER,
-    'answeredAtMs',
-  );
-  return answeredAtMs - promptAtMs;
+  const promptAtMs = time(get(x, 'promptAtMs'), 'promptAtMs');
+  const answeredAtMs = time(get(x, 'answeredAtMs'), 'answeredAtMs');
+  return answeredAtMs >= promptAtMs ? answeredAtMs - promptAtMs : null;
 }
 
 /**
  * Checks the player's input against the terms. Unparseable input is a
- * wrong answer carrying its parse error; it does not throw.
+ * wrong answer carrying its parse error; it does not throw. To treat
+ * empty input as "not submitted yet", call {@link parseAnswer} first.
  * @throws {ConfigError} `invalid` for malformed terms or timing (these
  *   come from the game, not the player).
  */

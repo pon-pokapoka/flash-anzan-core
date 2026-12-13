@@ -51,6 +51,8 @@ export {
   parseAnswer,
   type AnswerResult,
   type AnswerTiming,
+  type ParsedAnswer,
   type ParseError,
   type ParseResult,
+  type UnparsedAnswer,
 } from './answer.js';

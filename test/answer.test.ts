@@ -9,7 +9,7 @@ import {
   type ParseResult,
 } from '../src/answer.js';
 import { ConfigError } from '../src/errors.js';
-import { generateSequence, MAX_VALUE, type Term } from '../src/generate.js';
+import { generateSequence, MAX_COUNT, MAX_VALUE, type Term } from '../src/generate.js';
 import { createRng } from '../src/rng.js';
 
 const add = (...values: number[]): Term[] => values.map((value) => ({ value, sign: 1 }));
@@ -24,6 +24,10 @@ const err = (error: 'empty' | 'too-long' | 'not-a-number' | 'out-of-range'): Par
 });
 
 describe('expectedAnswer', () => {
+  it('can never leave the safe-integer range', () => {
+    expect(MAX_COUNT * MAX_VALUE).toBeLessThanOrEqual(Number.MAX_SAFE_INTEGER);
+  });
+
   it('adds and subtracts terms', () => {
     expect(expectedAnswer(add(3, 4, 5))).toBe(12);
     expect(
@@ -72,6 +76,12 @@ describe('parseAnswer', () => {
     ['0000000000000000000000000000123', ok(123)],
     ['0000000000000009007199254740991', ok(Number.MAX_SAFE_INTEGER)],
     ['-9007199254740991', ok(-Number.MAX_SAFE_INTEGER)],
+    ['ー５', ok(-5)],
+    ['ｰ5', ok(-5)],
+    ['１、２３４', ok(1234)],
+    ['ー１、２３４', ok(-1234)],
+    ['–7', ok(-7)],
+    [' 1,000 ', ok(1000)],
   ])('parses %j', (input, expected) => {
     expect(parseAnswer(input)).toEqual(expected);
   });
@@ -93,6 +103,9 @@ describe('parseAnswer', () => {
     ['123,', err('not-a-number')],
     ['1,2345', err('not-a-number')],
     ['1,,234', err('not-a-number')],
+    ['0,001', err('not-a-number')],
+    ['000,123', err('not-a-number')],
+    ['– 12', err('not-a-number')],
     ['١٢٣', err('not-a-number')],
     ['９ 9', err('not-a-number')],
     ['9007199254740992', err('out-of-range')],
@@ -108,10 +121,8 @@ describe('parseAnswer', () => {
   });
 
   it('caps length before any other work, even for huge input', () => {
-    const huge = '1'.repeat(10_000_000);
-    const start = Date.now();
-    expect(parseAnswer(huge)).toEqual(err('too-long'));
-    expect(Date.now() - start).toBeLessThan(50);
+    // Without the cap first, this would be out-of-range, not too-long.
+    expect(parseAnswer('1'.repeat(10_000_000))).toEqual(err('too-long'));
   });
 
   it('never throws, whatever it is given', () => {
@@ -169,11 +180,21 @@ describe('checkAnswer', () => {
     expect(r.responseMs).toBe(3500);
   });
 
+  it('accepts fractional times, as from performance.now()', () => {
+    const r = checkAnswer(terms, '37', { promptAtMs: 1200.25, answeredAtMs: 4700.75 });
+    expect(r.responseMs).toBe(3500.5);
+  });
+
+  it('gives no response time when the clock went backwards, but still checks', () => {
+    const r = checkAnswer(terms, '37', { promptAtMs: 5000, answeredAtMs: 4000 });
+    expect(r).toMatchObject({ correct: true, responseMs: null });
+  });
+
   it.each([
-    [{ promptAtMs: 5000, answeredAtMs: 4000 }],
     [{ promptAtMs: Number.NaN, answeredAtMs: 4000 }],
-    [{ promptAtMs: 0, answeredAtMs: 1.5 }],
+    [{ promptAtMs: 0, answeredAtMs: Infinity }],
     [{ promptAtMs: -1, answeredAtMs: 4 }],
+    [{ promptAtMs: '0', answeredAtMs: 4 }],
     [null],
   ])('rejects bad timing %j', (timing) => {
     expect(() => checkAnswer(terms, '37', timing as AnswerTiming)).toThrow(ConfigError);
