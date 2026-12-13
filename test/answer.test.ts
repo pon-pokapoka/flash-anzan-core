@@ -5,6 +5,7 @@ import {
   expectedAnswer,
   MAX_ANSWER_LENGTH,
   parseAnswer,
+  type AnswerTiming,
   type ParseResult,
 } from '../src/answer.js';
 import { ConfigError } from '../src/errors.js';
@@ -68,6 +69,8 @@ describe('parseAnswer', () => {
     ['１，２３４', ok(1234)],
     ['-1,000', ok(-1000)],
     ['9007199254740991', ok(Number.MAX_SAFE_INTEGER)],
+    ['0000000000000000000000000000123', ok(123)],
+    ['0000000000000009007199254740991', ok(Number.MAX_SAFE_INTEGER)],
     ['-9007199254740991', ok(-Number.MAX_SAFE_INTEGER)],
   ])('parses %j', (input, expected) => {
     expect(parseAnswer(input)).toEqual(expected);
@@ -106,14 +109,14 @@ describe('parseAnswer', () => {
 
   it('caps length before any other work, even for huge input', () => {
     const huge = '1'.repeat(10_000_000);
-    const start = performance.now();
+    const start = Date.now();
     expect(parseAnswer(huge)).toEqual(err('too-long'));
-    expect(performance.now() - start).toBeLessThan(50);
+    expect(Date.now() - start).toBeLessThan(50);
   });
 
   it('never throws, whatever it is given', () => {
     fc.assert(
-      fc.property(fc.oneof(fc.string(), fc.fullUnicodeString(), fc.anything()), (input) => {
+      fc.property(fc.oneof(fc.string(), fc.string({ unit: 'binary' }), fc.anything()), (input) => {
         const r = parseAnswer(input as string);
         expect(typeof r.ok).toBe('boolean');
       }),
@@ -171,8 +174,9 @@ describe('checkAnswer', () => {
     [{ promptAtMs: Number.NaN, answeredAtMs: 4000 }],
     [{ promptAtMs: 0, answeredAtMs: 1.5 }],
     [{ promptAtMs: -1, answeredAtMs: 4 }],
+    [null],
   ])('rejects bad timing %j', (timing) => {
-    expect(() => checkAnswer(terms, '37', timing)).toThrow(ConfigError);
+    expect(() => checkAnswer(terms, '37', timing as AnswerTiming)).toThrow(ConfigError);
   });
 
   it('accepts the exact answer to any generated sequence, in either digit width', () => {

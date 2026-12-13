@@ -386,3 +386,25 @@ export function generateSequence(options: SequenceOptions, rng: Rng): Term[] {
   }
   return terms;
 }
+
+/**
+ * Terms checked at run time (they may come from replay data): at most
+ * {@link MAX_COUNT}, each a value in [0, MAX_VALUE] with sign 1 or -1.
+ * Returns fresh copies. Internal: not exported from the package.
+ * @throws {ConfigError} `invalid` for anything else.
+ */
+export function readTerms(x: unknown): Term[] {
+  if (!Array.isArray(x)) throw invalid('terms must be an array');
+  const length = x.length;
+  if (length > MAX_COUNT) throw invalid(`at most ${String(MAX_COUNT)} terms`);
+  const out: Term[] = [];
+  for (let i = 0; i < length; i++) {
+    const t: unknown = x[i];
+    if (!isRecord(t)) throw invalid(`terms[${String(i)}] must be an object`);
+    const value = intIn(get(t, 'value'), 0, MAX_VALUE, `terms[${String(i)}].value`);
+    const sign = get(t, 'sign');
+    if (sign !== 1 && sign !== -1) throw invalid(`terms[${String(i)}].sign must be 1 or -1`);
+    out.push({ value, sign });
+  }
+  return out;
+}
