@@ -118,10 +118,11 @@ function readSource(x: unknown): Space {
       if (values.length === 0) throw invalid('values must not be empty');
       if (new Set(values).size !== values.length) throw invalid('values must be unique');
       let weights: number[];
-      if (get(x, 'weights') === undefined) {
+      const rawWeights = get(x, 'weights');
+      if (rawWeights === undefined) {
         weights = values.map(() => 1);
       } else {
-        weights = intArray(get(x, 'weights'), 1, MAX_WEIGHT_TOTAL, MAX_POOL_SIZE, 'weights');
+        weights = intArray(rawWeights, 1, MAX_WEIGHT_TOTAL, MAX_POOL_SIZE, 'weights');
         if (weights.length !== values.length) {
           throw invalid('weights must have one entry per value');
         }
@@ -154,11 +155,12 @@ function readOptions(x: unknown): Plan {
   const count = intIn(get(x, 'count'), 1, MAX_COUNT, 'count');
   const noAdjacentRepeat = optionalBoolean(get(x, 'noAdjacentRepeat'), 'noAdjacentRepeat');
   const distinct = optionalBoolean(get(x, 'distinct'), 'distinct');
+  const rawExclude = get(x, 'exclude');
   const exclude =
-    get(x, 'exclude') === undefined
+    rawExclude === undefined
       ? []
       : intArray(
-          get(x, 'exclude'),
+          rawExclude,
           -Number.MAX_SAFE_INTEGER,
           Number.MAX_SAFE_INTEGER,
           MAX_POOL_SIZE,

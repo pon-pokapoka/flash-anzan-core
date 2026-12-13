@@ -28,7 +28,10 @@ export interface TotalTiming {
   readonly showPercent?: number;
 }
 
-/** Each number shown for `flashMs`, with `gapMs` of blank between. */
+/**
+ * Each number gets a slot of `flashMs + gapMs`: shown for `flashMs`, then
+ * blank for `gapMs` (also after the last number).
+ */
 export interface FixedTiming {
   readonly kind: 'fixed';
   readonly flashMs: number;
@@ -40,6 +43,7 @@ export type Timing = TotalTiming | FixedTiming;
 export interface CountdownOptions {
   /** How many steps (e.g. 3 for "3, 2, 1"); 0 for none. */
   readonly steps: number;
+  /** Required unless `steps` is 0. */
   readonly stepMs: number;
 }
 
@@ -50,15 +54,34 @@ export interface ScheduleOptions {
   readonly countdown?: CountdownOptions;
 }
 
-export type ScheduleEvent =
-  /** A countdown step; `index` counts down to 1. */
-  | { readonly atMs: number; readonly kind: 'countdown'; readonly index: number }
-  /** Number `index` (0-based) appears. */
-  | { readonly atMs: number; readonly kind: 'show'; readonly index: number }
-  /** Number `index` disappears. */
-  | { readonly atMs: number; readonly kind: 'hide'; readonly index: number }
-  /** The flashing is over; the answer phase may begin. */
-  | { readonly atMs: number; readonly kind: 'end' };
+/** A countdown step; `remaining` counts down to 1. */
+export interface CountdownEvent {
+  readonly atMs: number;
+  readonly kind: 'countdown';
+  readonly remaining: number;
+}
+
+/** Number `index` (0-based) appears. */
+export interface ShowEvent {
+  readonly atMs: number;
+  readonly kind: 'show';
+  readonly index: number;
+}
+
+/** Number `index` (0-based) disappears. */
+export interface HideEvent {
+  readonly atMs: number;
+  readonly kind: 'hide';
+  readonly index: number;
+}
+
+/** The last slot is over; the answer phase may begin. */
+export interface EndEvent {
+  readonly atMs: number;
+  readonly kind: 'end';
+}
+
+export type ScheduleEvent = CountdownEvent | ShowEvent | HideEvent | EndEvent;
 
 export interface Schedule {
   /**
@@ -66,7 +89,11 @@ export interface Schedule {
    * the last hide before the end.
    */
   readonly events: readonly ScheduleEvent[];
-  /** When the `end` event happens. */
+  /**
+   * When the `end` event happens: the countdown plus every number's slot.
+   * Both timings end one full slot after the last number appears, so a
+   * blank (if any) follows the last number before the answer phase.
+   */
   readonly durationMs: number;
 }
 
@@ -85,7 +112,7 @@ function totalSpans(count: number, t: Record<string, unknown>): { spans: Spans; 
     const show = start(i);
     const shown = Math.floor(((start(i + 1) - show) * percent) / 100);
     if (shown < 1) {
-      throw invalid('totalMs is too short: every number must be shown for at least 1 ms');
+      throw invalid('each slot is too short to show its number for 1 ms at this showPercent');
     }
     spans.push({ show, hide: show + shown });
   }
@@ -95,7 +122,7 @@ function totalSpans(count: number, t: Record<string, unknown>): { spans: Spans; 
 function fixedSpans(count: number, t: Record<string, unknown>): { spans: Spans; length: number } {
   const flashMs = intIn(get(t, 'flashMs'), 1, MAX_TOTAL_MS, 'flashMs');
   const gapMs = intIn(get(t, 'gapMs'), 0, MAX_TOTAL_MS, 'gapMs');
-  const length = count * flashMs + (count - 1) * gapMs;
+  const length = count * (flashMs + gapMs);
   if (length > MAX_TOTAL_MS) {
     throw invalid(`the numbers must all be shown within ${String(MAX_TOTAL_MS)} ms`);
   }
@@ -108,8 +135,8 @@ function fixedSpans(count: number, t: Record<string, unknown>): { spans: Spans; 
 }
 
 /**
- * The timeline for `options.count` numbers. With fixed timing it ends when
- * the last number disappears; with total timing, after exactly `totalMs`.
+ * The timeline for `options.count` numbers: an optional countdown, then
+ * one slot per number (with total timing the slots fill exactly `totalMs`).
  * @throws {ConfigError} `invalid` for malformed or out-of-range options.
  */
 export function buildSchedule(options: ScheduleOptions): Schedule {
@@ -137,9 +164,9 @@ export function buildSchedule(options: ScheduleOptions): Schedule {
   if (c !== undefined) {
     if (!isRecord(c)) throw invalid('countdown must be an object');
     const steps = intIn(get(c, 'steps'), 0, MAX_COUNTDOWN_STEPS, 'countdown.steps');
-    const stepMs = intIn(get(c, 'stepMs'), 1, MAX_STEP_MS, 'countdown.stepMs');
+    const stepMs = steps === 0 ? 0 : intIn(get(c, 'stepMs'), 1, MAX_STEP_MS, 'countdown.stepMs');
     for (let i = 0; i < steps; i++) {
-      events.push({ atMs: i * stepMs, kind: 'countdown', index: steps - i });
+      events.push({ atMs: i * stepMs, kind: 'countdown', remaining: steps - i });
     }
     lead = steps * stepMs;
   }

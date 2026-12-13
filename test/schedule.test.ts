@@ -6,6 +6,7 @@ import {
   MAX_COUNTDOWN_STEPS,
   MAX_STEP_MS,
   MAX_TOTAL_MS,
+  type CountdownOptions,
   type Schedule,
   type ScheduleEvent,
   type ScheduleOptions,
@@ -30,6 +31,11 @@ const ofKind = <K extends ScheduleEvent['kind']>(
 
 /** Invariants every schedule must satisfy. */
 function checkInvariants(s: Schedule, count: number): void {
+  const countdown = ofKind(s, 'countdown');
+  expect(countdown.map((e) => e.remaining)).toEqual(
+    Array.from({ length: countdown.length }, (_, i) => countdown.length - i),
+  );
+  expect(s.events.slice(0, countdown.length)).toEqual(countdown);
   for (let i = 1; i < s.events.length; i++) {
     const a = s.events[i - 1];
     const b = s.events[i];
@@ -58,7 +64,7 @@ function checkInvariants(s: Schedule, count: number): void {
 }
 
 describe('fixed timing', () => {
-  it('shows each number for flashMs with gapMs between', () => {
+  it('gives each number a slot of flashMs + gapMs, the last one included', () => {
     const s = buildSchedule({ count: 3, timing: { kind: 'fixed', flashMs: 500, gapMs: 200 } });
     expect(s.events).toEqual([
       { atMs: 0, kind: 'show', index: 0 },
@@ -67,9 +73,9 @@ describe('fixed timing', () => {
       { atMs: 1200, kind: 'hide', index: 1 },
       { atMs: 1400, kind: 'show', index: 2 },
       { atMs: 1900, kind: 'hide', index: 2 },
-      { atMs: 1900, kind: 'end' },
+      { atMs: 2100, kind: 'end' },
     ]);
-    expect(s.durationMs).toBe(1900);
+    expect(s.durationMs).toBe(2100);
   });
 
   it('allows no gap: hide comes before the next show at the same moment', () => {
@@ -145,9 +151,9 @@ describe('countdown', () => {
       countdown: { steps: 3, stepMs: 1000 },
     });
     expect(s.events).toEqual([
-      { atMs: 0, kind: 'countdown', index: 3 },
-      { atMs: 1000, kind: 'countdown', index: 2 },
-      { atMs: 2000, kind: 'countdown', index: 1 },
+      { atMs: 0, kind: 'countdown', remaining: 3 },
+      { atMs: 1000, kind: 'countdown', remaining: 2 },
+      { atMs: 2000, kind: 'countdown', remaining: 1 },
       { atMs: 3000, kind: 'show', index: 0 },
       { atMs: 3400, kind: 'hide', index: 0 },
       { atMs: 3400, kind: 'end' },
@@ -168,9 +174,10 @@ describe('countdown', () => {
     const s = buildSchedule({
       count: 1,
       timing: { kind: 'fixed', flashMs: 1, gapMs: 0 },
-      countdown: { steps: 0, stepMs: 1000 },
+      countdown: { steps: 0 } as CountdownOptions,
     });
     expect(ofKind(s, 'countdown')).toHaveLength(0);
+    expect(s.durationMs).toBe(1);
   });
 });
 
@@ -178,18 +185,19 @@ describe('any valid options', () => {
   it('satisfy the invariants', () => {
     fc.assert(
       fc.property(
-        fc.integer({ min: 1, max: 200 }),
+        fc.oneof(fc.integer({ min: 1, max: 200 }), fc.constant(1000)),
         fc.oneof(
           fc.record({
             kind: fc.constant('total' as const),
-            perSlot: fc.integer({ min: 1, max: 5000 }),
+            perSlot: fc.integer({ min: 1, max: 3000 }),
             extra: fc.integer({ min: 0, max: 199 }),
             showPercent: fc.integer({ min: 1, max: 100 }),
           }),
           fc.record({
             kind: fc.constant('fixed' as const),
-            flashMs: fc.integer({ min: 1, max: 5000 }),
-            gapMs: fc.integer({ min: 0, max: 5000 }),
+            // count <= 1000 slots of up to 3600 ms stay within the cap.
+            flashMs: fc.integer({ min: 1, max: 1800 }),
+            gapMs: fc.integer({ min: 0, max: 1800 }),
           }),
         ),
         fc.option(
@@ -212,7 +220,23 @@ describe('any valid options', () => {
           const s = buildSchedule({ count, timing, ...(countdown ? { countdown } : {}) });
           checkInvariants(s, count);
           const lead = countdown ? countdown.steps * countdown.stepMs : 0;
-          if (timing.kind === 'total') expect(s.durationMs).toBe(lead + timing.totalMs);
+          const starts = [...ofKind(s, 'show').map((e) => e.atMs), s.durationMs];
+          const slots = starts.slice(1).map((t, i) => t - (starts[i] ?? 0));
+          const hides = ofKind(s, 'hide').map((e) => e.atMs);
+          if (timing.kind === 'total') {
+            expect(s.durationMs).toBe(lead + timing.totalMs);
+            expect(Math.max(...slots) - Math.min(...slots)).toBeLessThanOrEqual(1);
+            const percent = timing.showPercent ?? 75;
+            hides.forEach((h, i) => {
+              expect(h).toBe((starts[i] ?? 0) + Math.floor(((slots[i] ?? 0) * percent) / 100));
+            });
+          } else {
+            expect(s.durationMs).toBe(lead + count * (timing.flashMs + timing.gapMs));
+            expect(slots.every((l) => l === timing.flashMs + timing.gapMs)).toBe(true);
+            hides.forEach((h, i) => {
+              expect(h).toBe((starts[i] ?? 0) + timing.flashMs);
+            });
+          }
         },
       ),
     );
@@ -244,6 +268,10 @@ describe('validation', () => {
     ['negative gapMs', fixed(100, -1)],
     ['NaN gapMs', fixed(100, Number.NaN)],
     ['flash run above the cap', fixed(MAX_TOTAL_MS, 0)],
+    [
+      'slots 1 ms over the cap',
+      { count: 2, timing: { kind: 'fixed', flashMs: 1_000_000, gapMs: 800_001 } },
+    ],
     ['unknown timing kind', { count: 5, timing: { kind: 'random' } } as unknown as ScheduleOptions],
     ['missing timing', { count: 5 } as unknown as ScheduleOptions],
     [
@@ -280,6 +308,14 @@ describe('validation', () => {
     ],
   ])('rejects %s', (_name, options) => {
     expectInvalid(() => buildSchedule(options));
+  });
+
+  it('accepts slots that fill exactly the cap', () => {
+    const s = buildSchedule({
+      count: 2,
+      timing: { kind: 'fixed', flashMs: 1_000_000, gapMs: 800_000 },
+    });
+    expect(s.durationMs).toBe(MAX_TOTAL_MS);
   });
 
   it('rejects options that are not an object', () => {
