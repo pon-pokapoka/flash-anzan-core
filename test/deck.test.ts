@@ -171,6 +171,25 @@ describe('createDeck', () => {
     refused(() => createDeck(cards, 'shuffle', createRng('a')));
   });
 
+  it.each([['abc'], [Number.NaN], [-1], [2.5], [Number.POSITIVE_INFINITY]])(
+    'refuses a list whose length reads as %j',
+    (length) => {
+      const cards = new Proxy([1, 2, 3], {
+        get(target, key, receiver) {
+          if (key === 'length') return length;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+      refused(() => createDeck(cards, 'random', createRng('a')));
+    },
+  );
+
+  it('refuses a revoked proxy as the list', () => {
+    const { proxy, revoke } = Proxy.revocable([1, 2, 3], {});
+    revoke();
+    refused(() => createDeck(proxy, 'shuffle', createRng('a')));
+  });
+
   it('is frozen', () => {
     const deck = createDeck(CARDS, 'shuffle', createRng('a'));
     expect(Object.isFrozen(deck)).toBe(true);
