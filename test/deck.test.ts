@@ -125,7 +125,11 @@ describe('createDeck', () => {
     ['an array-like', { length: 2, 0: 1, 1: 2 }, 'shuffle'],
     ['a null card, which would read as the end', [1, null, 3], 'shuffle'],
     ['an undefined card', [1, undefined, 3], 'random'],
-    ['a hole, which reads as undefined', [1, , 3], 'shuffle'],
+    [
+      'a hole, which reads as undefined',
+      Object.assign(new Array<number>(3), { 0: 1, 2: 3 }),
+      'shuffle',
+    ],
     ['an unknown order', CARDS, 'sorted'],
     ['an inherited name as the order', CARDS, 'toString'],
   ])('refuses %s', (_name, cards, order) => {
@@ -139,7 +143,7 @@ describe('createDeck', () => {
     ['a generator without pick', { shuffle: () => [] }],
     ['a generator without shuffle', { pick: () => 1 }],
   ])('refuses %s as the generator', (_name, rng) => {
-    refused(() => createDeck(CARDS, 'shuffle', rng as unknown as Rng));
+    refused(() => createDeck(CARDS, 'shuffle', rng as Rng));
   });
 
   it('copies by index, so an iterator yielding more cannot pass the size check', () => {
