@@ -2,6 +2,7 @@
 export const VERSION = '0.1.0';
 export { createRng, MAX_SEED_LENGTH, type Rng } from './rng.js';
 export { ConfigError, type ConfigErrorCode } from './errors.js';
+export { createDeck, DECK_ORDERS, type Deck, type DeckOrder } from './deck.js';
 export {
   generateSequence,
   MAX_COUNT,
