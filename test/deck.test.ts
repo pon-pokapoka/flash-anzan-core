@@ -109,29 +109,81 @@ describe('createDeck', () => {
     }
   });
 
-  it.each([
-    ['no cards', [], 'shuffle'],
-    ['too many cards', Array.from({ length: MAX_POOL_SIZE + 1 }, (_, i) => i), 'random'],
-    ['a list that is not one', 'cards', 'shuffle'],
-    ['an unknown order', CARDS, 'sorted'],
-    ['an inherited name as the order', CARDS, 'toString'],
-  ])('refuses %s', (_name, cards, order) => {
-    const call = (): unknown =>
-      createDeck(cards as readonly number[], order as DeckOrder, createRng('a'));
+  const refused = (call: () => unknown): void => {
     expect(call).toThrow(ConfigError);
     try {
       call();
     } catch (error) {
       expect((error as ConfigError).code).toBe('invalid');
     }
+  };
+
+  it.each([
+    ['no cards', [], 'shuffle'],
+    ['too many cards', Array.from({ length: MAX_POOL_SIZE + 1 }, (_, i) => i), 'random'],
+    ['a list that is not one', 'cards', 'shuffle'],
+    ['an array-like', { length: 2, 0: 1, 1: 2 }, 'shuffle'],
+    ['a null card, which would read as the end', [1, null, 3], 'shuffle'],
+    ['an undefined card', [1, undefined, 3], 'random'],
+    ['a hole, which reads as undefined', [1, , 3], 'shuffle'],
+    ['an unknown order', CARDS, 'sorted'],
+    ['an inherited name as the order', CARDS, 'toString'],
+  ])('refuses %s', (_name, cards, order) => {
+    refused(() => createDeck(cards as readonly number[], order as DeckOrder, createRng('a')));
+  });
+
+  it.each([
+    ['a missing generator', undefined],
+    ['null', null],
+    ['an object without its methods', {}],
+    ['a generator without pick', { shuffle: () => [] }],
+    ['a generator without shuffle', { pick: () => 1 }],
+  ])('refuses %s as the generator', (_name, rng) => {
+    refused(() => createDeck(CARDS, 'shuffle', rng as unknown as Rng));
+  });
+
+  it('copies by index, so an iterator yielding more cannot pass the size check', () => {
+    const cards = [1, 2, 3];
+    Object.defineProperty(cards, Symbol.iterator, {
+      *value() {
+        // Far more than the list's length (an endless one would exhaust memory).
+        for (let i = 0; i <= MAX_POOL_SIZE * 10; i++) yield 0;
+      },
+    });
+    for (const order of DECK_ORDERS) {
+      const deck = createDeck(cards, order, createRng('a'));
+      expect(deck.size).toBe(3);
+      expect([deck.draw(), deck.draw(), deck.draw()].every((c) => c !== null && c > 0)).toBe(true);
+    }
+  });
+
+  it('turns a list that throws while read into a ConfigError', () => {
+    const cards = new Proxy([1, 2, 3], {
+      get(target, key, receiver) {
+        if (key === '1') throw new Error('boom');
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    refused(() => createDeck(cards, 'shuffle', createRng('a')));
+  });
+
+  it('is frozen', () => {
+    const deck = createDeck(CARDS, 'shuffle', createRng('a'));
+    expect(Object.isFrozen(deck)).toBe(true);
+    deck.draw();
+    expect(deck.drawn).toBe(1);
+  });
+
+  // Pinned, so a change to how decks use the generator can't pass unnoticed.
+  it('deals a known order for a known seed', () => {
+    const shuffled = createDeck(CARDS, 'shuffle', createRng('golden'));
+    expect(drawAll(shuffled)).toEqual([1, 3, 2, 6, 8, 5, 7, 4]);
+    const random = createDeck(CARDS, 'random', createRng('golden'));
+    expect(Array.from({ length: 10 }, () => random.draw())).toEqual([4, 2, 1, 4, 4, 2, 4, 6, 2, 4]);
   });
 
   it('accepts MAX_POOL_SIZE cards', () => {
     const cards = Array.from({ length: MAX_POOL_SIZE }, (_, i) => i);
     expect(drawAll(createDeck(cards, 'shuffle', createRng('a')))).toHaveLength(MAX_POOL_SIZE);
-  });
-
-  it('refuses a missing generator', () => {
-    expect(() => createDeck(CARDS, 'shuffle', undefined as unknown as Rng)).toThrow(ConfigError);
   });
 });
