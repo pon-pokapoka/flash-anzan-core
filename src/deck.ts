@@ -77,10 +77,14 @@ export function createDeck<T extends string | number | bigint | boolean | symbol
 function copy<T>(cards: readonly T[]): T[] {
   // Checked as given: callers may pass values from outside TypeScript.
   const list: unknown = cards;
-  if (!Array.isArray(list)) throw invalid('cards must be an array');
   let pile: unknown[];
   try {
-    const length = list.length;
+    // Inside the try: Array.isArray throws on a revoked proxy.
+    if (!Array.isArray(list)) throw invalid('cards must be an array');
+    // A proxy can report any length: only a whole number is one.
+    const length: unknown = list.length;
+    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0)
+      throw invalid('cards must be an array');
     if (length === 0) throw invalid('a deck needs at least one card');
     if (length > MAX_POOL_SIZE)
       throw invalid(`a deck holds at most ${String(MAX_POOL_SIZE)} cards`);
