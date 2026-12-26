@@ -54,6 +54,21 @@ A game variant supplies its own `Representation` (an id, the values it can
 show, and `present(value, rng)` returning what to draw); see
 `src/representation.ts`.
 
+For a study mode, `createDeck` deals flash cards from a group: `shuffle`
+deals each card once in a random order (then `draw()` returns null), and
+`random` draws any card each time, so cards may repeat and the deck never
+runs out: draw one when the player asks for the next card.
+
+```ts
+import { createDeck, createRng } from 'flash-anzan-core';
+
+const deck = createDeck([1, 2, 3, 4, 5], 'shuffle', createRng('any seed'));
+for (let card = deck.draw(); card !== null; card = deck.draw()) show(card);
+```
+
+Cards can be anything but null or undefined. A deck can't be reset: to deal
+again, make a new one from a fresh seed or a fork (`rng.fork('pass-2')`).
+
 ## License
 
 [MIT](LICENSE)
